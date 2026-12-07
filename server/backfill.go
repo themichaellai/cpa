@@ -16,6 +16,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/go-jet/jet/v2/sqlite"
@@ -36,9 +37,11 @@ func runBackfillUtc() error {
 	if err := envvar.Parse(&env); err != nil {
 		return fmt.Errorf("could not parse env vars: %w", err)
 	}
-	db, err := sqlx.Connect("sqlite3", fmt.Sprintf("%s?_txlock=immediate", env.DbPath))
+	// mode=rw: a wrong DB_PATH fails here instead of creating an empty
+	// database file there.
+	db, err := sqlx.Connect("sqlite3", backfillDsn(env.DbPath))
 	if err != nil {
-		return fmt.Errorf("could not open database: %w", err)
+		return fmt.Errorf("could not open database %q: %w", env.DbPath, err)
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
@@ -50,6 +53,15 @@ func runBackfillUtc() error {
 	}
 	fmt.Printf("backfill-utc: updated %d poop(s) and %d day(s)\n", res.Poops, res.Days)
 	return nil
+}
+
+// backfillDsn opens dbPath as the server does (_txlock=immediate), but only if
+// the file already exists.
+func backfillDsn(dbPath string) string {
+	if !strings.HasPrefix(dbPath, "file:") {
+		dbPath = "file:" + dbPath
+	}
+	return dbPath + "?mode=rw&_txlock=immediate"
 }
 
 func backfillUtc(ctx context.Context, db *sqlx.DB) (backfillResult, error) {

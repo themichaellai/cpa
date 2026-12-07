@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -79,4 +82,58 @@ func TestBackfillUtc(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, backfillResult{}, res, "second run")
 	assert.Equal(t, before, oldRowsDay(t, db), "pull output changed")
+}
+
+// A row the backfill can't convert fails the whole run, and nothing is
+// written: the earlier rows' updates are rolled back with it.
+func TestBackfillUtcBadRowWritesNothing(t *testing.T) {
+	for _, tt := range []struct{ name, sql string }{
+		{"unknown zone", `UPDATE days SET wake_up_time_tz = 'Mars/Olympus_Mons'`},
+		{"malformed time", `UPDATE days SET wake_up_time = '2024-11-03T07:15:00Z'`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			db := setUpDb(t)
+			insertOldStyleRows(t, db)
+			_, err := db.Exec(tt.sql)
+			require.NoError(t, err)
+
+			_, err = backfillUtc(context.Background(), db)
+			require.Error(t, err)
+
+			var n int
+			require.NoError(t, db.Get(&n, `
+				SELECT (SELECT COUNT(*) FROM poops WHERE time_utc IS NOT NULL)
+				     + (SELECT COUNT(*) FROM days WHERE wake_up_time_utc IS NOT NULL)`))
+			assert.Equal(t, 0, n)
+		})
+	}
+}
+
+// runBackfillUtc on a database file, as `run-app backfill-utc` runs it.
+func TestRunBackfillUtcOnFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db.sqlite")
+	fileDb, err := sqlx.Open("sqlite3", path)
+	require.NoError(t, err)
+	defer fileDb.Close()
+	require.NoError(t, goose.SetDialect("sqlite3"))
+	require.NoError(t, goose.Up(fileDb.DB, "../migrations"))
+	insertOldStyleRows(t, fileDb)
+
+	t.Setenv("DB_PATH", path)
+	require.NoError(t, runBackfillUtc())
+
+	var n int
+	require.NoError(t, fileDb.Get(&n, `SELECT COUNT(*) FROM poops WHERE time_utc IS NULL`))
+	assert.Equal(t, 0, n)
+	require.NoError(t, fileDb.Get(&n, `SELECT COUNT(*) FROM days WHERE wake_up_time_utc IS NULL`))
+	assert.Equal(t, 0, n)
+}
+
+// A wrong DB_PATH is an error, and doesn't leave an empty database behind.
+func TestRunBackfillUtcMissingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.sqlite")
+	t.Setenv("DB_PATH", path)
+	require.Error(t, runBackfillUtc())
+	_, err := os.Stat(path)
+	assert.True(t, os.IsNotExist(err), "created %s", path)
 }
