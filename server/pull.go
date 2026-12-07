@@ -117,6 +117,28 @@ type dayResp struct {
 	Comment    *string     `json:"comment"`
 }
 
+// readDbTime returns the moment a stored time stands for, in its zone loc.
+//
+// It prefers the UTC column, the only one that tells apart the two
+// occurrences of a repeated DST hour. If that's missing or no longer matches
+// the wall clock (e.g. an older build edited the time after a rollback), it
+// falls back to reading the wall clock in loc, which picks the first one.
+func readDbTime(wallClock string, utc *string, loc *time.Location) (time.Time, error) {
+	// The wall clock's own fields, without resolving them in loc.
+	fields, err := time.Parse(dbTimeLayout, wallClock)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("unexpected db time format %q: %w", wallClock, err)
+	}
+	if utc != nil {
+		if u, err := time.Parse(dbTimeLayout, *utc); err == nil {
+			if local := u.In(loc); local.Format(dbTimeLayout) == fields.Format(dbTimeLayout) {
+				return local, nil
+			}
+		}
+	}
+	return time.ParseInLocation(dbTimeLayout, wallClock, loc)
+}
+
 func dayDbToResp(day dayDb) (dayResp, error) {
 	var wakeUpTime *wakeUpResp
 	if day.WakeUpTime != nil && day.WakeUpTimeTz != nil {
@@ -124,9 +146,9 @@ func dayDbToResp(day dayDb) (dayResp, error) {
 		if err != nil {
 			return dayResp{}, fmt.Errorf("could not load location from db: %w", err)
 		}
-		t, err := time.ParseInLocation("2006-01-02 15:04:05", *day.WakeUpTime, loc)
+		t, err := readDbTime(*day.WakeUpTime, day.WakeUpTimeUtc, loc)
 		if err != nil {
-			return dayResp{}, fmt.Errorf("unexpected db time format \"%s\": %w", *day.WakeUpTime, err)
+			return dayResp{}, err
 		}
 		wakeUpTime = &wakeUpResp{
 			Time: fmt.Sprintf("%s[%s]", t.Format(time.RFC3339), loc.String()),
@@ -138,9 +160,9 @@ func dayDbToResp(day dayDb) (dayResp, error) {
 		if err != nil {
 			return dayResp{}, fmt.Errorf("could not load location from db: %w", err)
 		}
-		poopTime, err := time.ParseInLocation("2006-01-02 15:04:05", poop.Time, poopTimeTz)
+		poopTime, err := readDbTime(poop.Time, poop.TimeUtc, poopTimeTz)
 		if err != nil {
-			return dayResp{}, fmt.Errorf("unexpected db time format \"%s\": %w", poop.Time, err)
+			return dayResp{}, err
 		}
 		poops = append(poops, newPoopResp(poop.ExternalID, poopTime, poopTimeTz, poop.TimeIntoRunMinutes))
 	}
