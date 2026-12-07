@@ -372,7 +372,7 @@ func TestPushSetDayV2AndSetComment(t *testing.T) {
 	assert.Equal(t, int64(2), pullResp.Cookie) // Should be 2 since we have 2 mutations
 }
 
-func setUpDb(t *testing.T) *sqlx.DB {
+func setUpDb(t testing.TB) *sqlx.DB {
 	db, err := sqlx.Open("sqlite3", ":memory:")
 	if err != nil {
 		panic(fmt.Errorf("error opening sqlite db: %w", err))

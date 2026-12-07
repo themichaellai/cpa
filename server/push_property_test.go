@@ -16,6 +16,11 @@ package main
 // Nothing is mocked: the server runs on a fresh in-memory SQLite database
 // per test case. Only the HTTP layer is skipped. The "pm" prefix means
 // "push model".
+//
+// Running it: PUSH_PROPERTY_CASES=N runs more cases (default 200; go test
+// -short runs 10), PUSH_PROPERTY_VERBOSE=1 keeps server logs, and
+// PUSH_PROPERTY_KNOWN_BUGS=1 runs the skipped known-bug tests. Hegel saves
+// failing cases in .hegel/ and replays them first on the next run.
 
 import (
 	"context"
@@ -368,9 +373,10 @@ func (m *pushMachine) RuleSetPoop(tc hegel.TestCase) {
 	c := m.drawClient(tc)
 	poopId, date := m.drawViewPoop(tc, c)
 	t, rendered := m.drawTime(tc, date)
+	onRun := hegel.Draw(tc, hegel.Booleans())
 	m.enqueue(tc, c, pmOp{
 		name: "setPoop", dayId: c.viewDayIds[date], date: date, poopId: poopId,
-		time: t, timeRendered: rendered, onRun: hegel.Draw(tc, hegel.Booleans()),
+		time: t, timeRendered: rendered, onRun: onRun,
 	})
 }
 
@@ -448,16 +454,16 @@ func (m *pushMachine) RulePull(tc hegel.TestCase) {
 	var cookie *int64
 	if c.pulled {
 		cookie = &c.cookie
+		tc.Note(fmt.Sprintf("%s pulls (cookie %d)", c.id, c.cookie))
 	} else {
 		c.pulledDays = map[string]dayResp{}
 		c.pulledLmids = map[string]int32{}
+		tc.Note(fmt.Sprintf("%s pulls (first pull)", c.id))
 	}
-	tc.Note(fmt.Sprintf("%s pulls (cookie %v)", c.id, derefOr(cookie, -1)))
 	resp := m.pullFrom(tc, cookie)
+	// m.cookie is the newest cookie any client has seen, so this also covers
+	// this client's own previous cookie.
 	require.GreaterOrEqual(tc, resp.Cookie, m.cookie, "cookie must not decrease")
-	if c.pulled {
-		require.GreaterOrEqual(tc, resp.Cookie, c.cookie, "cookie must not decrease")
-	}
 	m.cookie = resp.Cookie
 	applyPatch(tc, c.pulledDays, resp.Patch)
 	for k, v := range resp.LastMutationIdChanges {
@@ -479,13 +485,6 @@ func (m *pushMachine) RulePull(tc hegel.TestCase) {
 	for _, p := range c.pending {
 		c.applyToView(p.op)
 	}
-}
-
-func derefOr(p *int64, def int64) int64 {
-	if p == nil {
-		return def
-	}
-	return *p
 }
 
 func (m *pushMachine) pullFrom(tc hegel.TestCase, cookie *int64) pullResponse {
@@ -542,7 +541,7 @@ func runPushPullModel(t *testing.T, opts pmOptions) {
 
 	start := time.Now()
 	hegel.Test(t, func(ht *hegel.T) {
-		db := setUpDb(ht.T)
+		db := setUpDb(ht)
 		defer db.Close()
 		hegel.RunStateful(ht, newPushMachine(db, opts)) // up to 50 steps (Hegel's default)
 	}, hegel.WithTestCases(pmCases(t)))
