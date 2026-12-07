@@ -117,18 +117,12 @@ type dayResp struct {
 	Comment    *string     `json:"comment"`
 }
 
-// readDbTime returns the moment a stored poop or wake-up time stands for, in
-// its zone loc. wallClock is the wall-clock column (e.g. poops.time) and utc
-// its *_utc column.
+// readDbTime returns the moment a stored time stands for, in its zone loc.
 //
-// The UTC column is used when it is set and, read in loc, gives exactly the
-// stored wall clock (to the second). It is the only one of the two that tells
-// the occurrences of a repeated DST hour apart. Otherwise the wall clock is
-// read in loc as before, which picks the first occurrence: either the row
-// predates the UTC column and hasn't been backfilled, or the UTC value is
-// stale, because a build without the dual write (after a rollback) changed the
-// wall clock or zone and left it behind. The backfill only fills NULLs, so it
-// won't repair a stale value; the wall clock is what the user last chose.
+// It prefers the UTC column, the only one that tells apart the two
+// occurrences of a repeated DST hour. If that's missing or no longer matches
+// the wall clock (e.g. an older build edited the time after a rollback), it
+// falls back to reading the wall clock in loc, which picks the first one.
 func readDbTime(wallClock string, utc *string, loc *time.Location) (time.Time, error) {
 	// The wall clock's own fields, without resolving them in loc.
 	fields, err := time.Parse(dbTimeLayout, wallClock)
