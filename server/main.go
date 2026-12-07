@@ -1,11 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
+	"time"
 	// Embed the IANA time zone database so time.LoadLocation does not depend on
 	// the tzdata package being installed in the debian:bookworm base image.
 	_ "time/tzdata"
@@ -17,7 +20,6 @@ import (
 	"github.com/plaid/go-envvar/envvar"
 	"github.com/sirupsen/logrus"
 	dbpkg "github.com/themichaellai/cpa/server/db"
-	"golang.org/x/net/http2"
 )
 
 type envVars struct {
@@ -55,6 +57,66 @@ func logError(err error) {
 		fields["internal_message"] = userErr.internalMessage
 	}
 	log.WithFields(fields).Error("error in handler")
+}
+
+// requestLog mirrors the JSON line written by Echo's deprecated
+// middleware.Logger default format, so request logs keep their shape.
+type requestLog struct {
+	Time         string `json:"time"`
+	ID           string `json:"id"`
+	RemoteIP     string `json:"remote_ip"`
+	Host         string `json:"host"`
+	Method       string `json:"method"`
+	URI          string `json:"uri"`
+	UserAgent    string `json:"user_agent"`
+	Status       int    `json:"status"`
+	Error        string `json:"error"`
+	Latency      int64  `json:"latency"`
+	LatencyHuman string `json:"latency_human"`
+	BytesIn      int64  `json:"bytes_in"`
+	BytesOut     int64  `json:"bytes_out"`
+}
+
+func requestLogger() echo.MiddlewareFunc {
+	return middleware.RequestLoggerWithConfig(middleware.RequestLoggerConfig{
+		LogLatency:       true,
+		LogRemoteIP:      true,
+		LogHost:          true,
+		LogMethod:        true,
+		LogURI:           true,
+		LogRequestID:     true,
+		LogUserAgent:     true,
+		LogStatus:        true,
+		LogError:         true,
+		LogContentLength: true,
+		LogResponseSize:  true,
+		HandleError:      true,
+		LogValuesFunc: func(c echo.Context, v middleware.RequestLoggerValues) error {
+			entry := requestLog{
+				Time:         time.Now().Format(time.RFC3339Nano),
+				ID:           v.RequestID,
+				RemoteIP:     v.RemoteIP,
+				Host:         v.Host,
+				Method:       v.Method,
+				URI:          v.URI,
+				UserAgent:    v.UserAgent,
+				Status:       v.Status,
+				Latency:      int64(v.Latency),
+				LatencyHuman: v.Latency.String(),
+				BytesOut:     v.ResponseSize,
+			}
+			if v.Error != nil {
+				entry.Error = v.Error.Error()
+			}
+			entry.BytesIn, _ = strconv.ParseInt(v.ContentLength, 10, 64)
+			line, err := json.Marshal(entry)
+			if err != nil {
+				return err
+			}
+			_, err = os.Stdout.Write(append(line, '\n'))
+			return err
+		},
+	})
 }
 
 func setPragmas(db *sqlx.DB) {
@@ -97,8 +159,8 @@ func run() error {
 		AllowHeaders: []string{"*"},
 	}))
 
-	// Logging middleware (Echo has its own, but you could wrap logrus as well)
-	e.Use(middleware.Logger())
+	// Request logging middleware
+	e.Use(requestLogger())
 	e.Use(middleware.Recover())
 
 	// Health check route
@@ -197,8 +259,12 @@ func run() error {
 		return c.JSON(http.StatusOK, stats)
 	})
 
-	// Start server on 0.0.0.0:8080
-	return e.StartH2CServer(":8080", &http2.Server{})
+	// Start server on 0.0.0.0:8080, serving HTTP/1.1 and cleartext HTTP/2
+	// (h2c with prior knowledge), which Fly's proxy uses (h2_backend = true).
+	e.Server.Protocols = new(http.Protocols)
+	e.Server.Protocols.SetHTTP1(true)
+	e.Server.Protocols.SetUnencryptedHTTP2(true)
+	return e.Start(":8080")
 }
 
 func main() {

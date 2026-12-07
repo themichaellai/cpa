@@ -7,7 +7,7 @@ import (
 
 	"github.com/go-jet/jet/v2/sqlite"
 	"github.com/jmoiron/sqlx"
-	. "github.com/themichaellai/cpa/gen/table"
+	"github.com/themichaellai/cpa/gen/table"
 )
 
 type ReplicacheClientRow struct {
@@ -24,18 +24,18 @@ func ReplicacheClientGet(
 ) (_ ReplicacheClientRow, ok bool, _ error) {
 	var row ReplicacheClientRow
 	query, args := sqlite.SELECT(
-		ReplicacheClients.ExternalID.AS("external_id"),
-		ReplicacheClients.LastMutationID.AS("last_mutation_id"),
-		ReplicacheClients.LastModifiedVersion.AS("last_modified_version"),
-		ReplicacheClientGroups.ExternalID.AS("client_group_external_id"),
+		table.ReplicacheClients.ExternalID.AS("external_id"),
+		table.ReplicacheClients.LastMutationID.AS("last_mutation_id"),
+		table.ReplicacheClients.LastModifiedVersion.AS("last_modified_version"),
+		table.ReplicacheClientGroups.ExternalID.AS("client_group_external_id"),
 	).
-		FROM(ReplicacheClients.
+		FROM(table.ReplicacheClients.
 			INNER_JOIN(
-				ReplicacheClientGroups,
-				ReplicacheClients.ReplicacheClientGroupID.
-					EQ(ReplicacheClientGroups.ID)),
+				table.ReplicacheClientGroups,
+				table.ReplicacheClients.ReplicacheClientGroupID.
+					EQ(table.ReplicacheClientGroups.ID)),
 		).
-		WHERE(ReplicacheClients.ExternalID.EQ(sqlite.String(clientExternalId))).
+		WHERE(table.ReplicacheClients.ExternalID.EQ(sqlite.String(clientExternalId))).
 		Sql()
 	if err := tx.GetContext(ctx, &row, query, args...); err != nil {
 		if err == sql.ErrNoRows {
@@ -59,11 +59,11 @@ func ReplicacheClientSet(
 		return fmt.Errorf("RepliacheClientSet: %w", err)
 	}
 	if !hasClient {
-		if _, err := ReplicacheClients.INSERT(
-			ReplicacheClients.ExternalID,
-			ReplicacheClients.LastMutationID,
-			ReplicacheClients.LastModifiedVersion,
-			ReplicacheClients.ReplicacheClientGroupID,
+		if _, err := table.ReplicacheClients.INSERT(
+			table.ReplicacheClients.ExternalID,
+			table.ReplicacheClients.LastMutationID,
+			table.ReplicacheClients.LastModifiedVersion,
+			table.ReplicacheClients.ReplicacheClientGroupID,
 		).VALUES(
 			sqlite.String(clientExternalId),
 			sqlite.Int64(lastMutationId),
@@ -74,14 +74,14 @@ func ReplicacheClientSet(
 		}
 		return nil
 	}
-	updateRes, err := ReplicacheClients.UPDATE(
-		ReplicacheClients.LastMutationID,
-		ReplicacheClients.LastModifiedVersion,
+	updateRes, err := table.ReplicacheClients.UPDATE(
+		table.ReplicacheClients.LastMutationID,
+		table.ReplicacheClients.LastModifiedVersion,
 	).SET(
 		sqlite.Int64(lastMutationId),
 		sqlite.Int64(lastModifiedVersion),
 	).WHERE(
-		ReplicacheClients.ExternalID.EQ(sqlite.String(clientExternalId)),
+		table.ReplicacheClients.ExternalID.EQ(sqlite.String(clientExternalId)),
 	).ExecContext(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("ReplicacheClientSet: could not update replicache client: %w", err)

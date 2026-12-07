@@ -22,7 +22,7 @@ import (
 	"github.com/go-jet/jet/v2/sqlite"
 	"github.com/jmoiron/sqlx"
 	"github.com/plaid/go-envvar/envvar"
-	. "github.com/themichaellai/cpa/gen/table"
+	"github.com/themichaellai/cpa/gen/table"
 )
 
 type backfillResult struct {
@@ -43,7 +43,7 @@ func runBackfillUtc() error {
 	if err != nil {
 		return fmt.Errorf("could not open database %q: %w", env.DbPath, err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	db.SetMaxOpenConns(1)
 	setPragmas(db)
 
@@ -73,9 +73,9 @@ func backfillUtc(ctx context.Context, db *sqlx.DB) (backfillResult, error) {
 			Time   string `db:"time"`
 			TimeTz string `db:"time_tz"`
 		}
-		q, args := sqlite.SELECT(Poops.ID.AS("id"), Poops.Time.AS("time"), Poops.TimeTz.AS("time_tz")).
-			FROM(Poops).
-			WHERE(Poops.TimeUtc.IS_NULL()).
+		q, args := sqlite.SELECT(table.Poops.ID.AS("id"), table.Poops.Time.AS("time"), table.Poops.TimeTz.AS("time_tz")).
+			FROM(table.Poops).
+			WHERE(table.Poops.TimeUtc.IS_NULL()).
 			Sql()
 		if err := tx.SelectContext(ctx, &poops, q, args...); err != nil {
 			return res, false, fmt.Errorf("could not query poops: %w", err)
@@ -85,8 +85,8 @@ func backfillUtc(ctx context.Context, db *sqlx.DB) (backfillResult, error) {
 			if err != nil {
 				return res, false, fmt.Errorf("poop %d: %w", p.ID, err)
 			}
-			if _, err := Poops.UPDATE(Poops.TimeUtc).SET(sqlite.String(utc)).
-				WHERE(Poops.ID.EQ(sqlite.Int32(p.ID)).AND(Poops.TimeUtc.IS_NULL())).
+			if _, err := table.Poops.UPDATE(table.Poops.TimeUtc).SET(sqlite.String(utc)).
+				WHERE(table.Poops.ID.EQ(sqlite.Int32(p.ID)).AND(table.Poops.TimeUtc.IS_NULL())).
 				ExecContext(ctx, tx); err != nil {
 				return res, false, fmt.Errorf("could not update poop %d: %w", p.ID, err)
 			}
@@ -98,11 +98,11 @@ func backfillUtc(ctx context.Context, db *sqlx.DB) (backfillResult, error) {
 			WakeUpTime   string `db:"wake_up_time"`
 			WakeUpTimeTz string `db:"wake_up_time_tz"`
 		}
-		q, args = sqlite.SELECT(Days.ID.AS("id"), Days.WakeUpTime.AS("wake_up_time"), Days.WakeUpTimeTz.AS("wake_up_time_tz")).
-			FROM(Days).
-			WHERE(Days.WakeUpTimeUtc.IS_NULL().
-				AND(Days.WakeUpTime.IS_NOT_NULL()).
-				AND(Days.WakeUpTimeTz.IS_NOT_NULL())).
+		q, args = sqlite.SELECT(table.Days.ID.AS("id"), table.Days.WakeUpTime.AS("wake_up_time"), table.Days.WakeUpTimeTz.AS("wake_up_time_tz")).
+			FROM(table.Days).
+			WHERE(table.Days.WakeUpTimeUtc.IS_NULL().
+				AND(table.Days.WakeUpTime.IS_NOT_NULL()).
+				AND(table.Days.WakeUpTimeTz.IS_NOT_NULL())).
 			Sql()
 		if err := tx.SelectContext(ctx, &days, q, args...); err != nil {
 			return res, false, fmt.Errorf("could not query days: %w", err)
@@ -112,8 +112,8 @@ func backfillUtc(ctx context.Context, db *sqlx.DB) (backfillResult, error) {
 			if err != nil {
 				return res, false, fmt.Errorf("day %d: %w", d.ID, err)
 			}
-			if _, err := Days.UPDATE(Days.WakeUpTimeUtc).SET(sqlite.String(utc)).
-				WHERE(Days.ID.EQ(sqlite.Int32(d.ID)).AND(Days.WakeUpTimeUtc.IS_NULL())).
+			if _, err := table.Days.UPDATE(table.Days.WakeUpTimeUtc).SET(sqlite.String(utc)).
+				WHERE(table.Days.ID.EQ(sqlite.Int32(d.ID)).AND(table.Days.WakeUpTimeUtc.IS_NULL())).
 				ExecContext(ctx, tx); err != nil {
 				return res, false, fmt.Errorf("could not update day %d: %w", d.ID, err)
 			}

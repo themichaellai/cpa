@@ -6,7 +6,7 @@ import (
 
 	"github.com/go-jet/jet/v2/sqlite"
 	"github.com/jmoiron/sqlx"
-	. "github.com/themichaellai/cpa/gen/table"
+	"github.com/themichaellai/cpa/gen/table"
 )
 
 func SetSpaceVersion(
@@ -15,9 +15,9 @@ func SetSpaceVersion(
 	spaceId int64,
 	version int64,
 ) error {
-	res, err := Spaces.UPDATE(Spaces.Version).
+	res, err := table.Spaces.UPDATE(table.Spaces.Version).
 		SET(sqlite.Int64(version)).
-		WHERE(Spaces.ID.EQ(sqlite.Int64(spaceId))).
+		WHERE(table.Spaces.ID.EQ(sqlite.Int64(spaceId))).
 		ExecContext(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("could not update space version: %w", err)
