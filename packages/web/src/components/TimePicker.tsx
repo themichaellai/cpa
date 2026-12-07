@@ -1,22 +1,18 @@
 import { useMemo, useRef } from 'react';
 import { Button } from '@radix-ui/themes';
 import { Either } from 'purify-ts/Either';
-import { convert, ZoneId } from '@js-joda/core';
 import { formatTimeForDisplay, IsoDateTime, parseDateTime } from '../time';
+import { isIosSafari } from '../utils/device';
 
-const formatTimeForInput = (dt: IsoDateTime): Either<Error, string> => {
-  const parsed = parseDateTime(dt).map((dt) =>
-    dt.withZoneSameLocal(ZoneId.SYSTEM),
-  );
-  // format as 24 hour time
-  return parsed.map((dateTime) => {
-    return convert(dateTime).toDate().toLocaleTimeString('en-US', {
+// Wall-clock time of the string as 24-hour "HH:mm" for <input type="time">.
+const formatTimeForInput = (dt: IsoDateTime): Either<Error, string> =>
+  parseDateTime(dt).map((d) =>
+    d.toLocaleTimeString('en-US', {
       hour: '2-digit',
       minute: '2-digit',
       hour12: false,
-    });
-  });
-};
+    }),
+  );
 
 const TimePicker = ({
   time,
@@ -35,20 +31,15 @@ const TimePicker = ({
   );
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const userAgent = window.navigator.userAgent;
-  const isIos = !!userAgent.match(/iPad/i) || !!userAgent.match(/iPhone/i);
-  const isWebkit = !!userAgent.match(/WebKit/i);
-  const isIosSafari = isIos && isWebkit && !userAgent.match(/CriOS/i);
-
   const onTimeInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     onChange(e.target.valueAsNumber);
   };
 
-  if (isIosSafari) {
+  if (isIosSafari()) {
     return (
       <input
         type="time"
-        className="bg-purple-3 whitespace-nowrap text-purple-10 rounded"
+        className="bg-purple-3 whitespace-nowrap text-purple-10 rounded-2 px-2"
         ref={inputRef}
         value={formFormattedTime}
         onInput={onTimeInputChange}

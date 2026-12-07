@@ -1,10 +1,9 @@
 import { createContext, useContext, useEffect, useState, useMemo } from 'react';
 import { ReadonlyJSONObject, Replicache, WriteTransaction } from 'replicache';
 
+import { pullAfterPush } from './pullAfterPush';
 import { useUserToken } from './store/user';
 import { IsoDate } from './time';
-
-const REPLICACHE_LICENSE = 'lbf96f9411a604ca4814d875587aa4826';
 
 interface Poop {
   readonly id: string;
@@ -257,7 +256,7 @@ const hashText = async (text: string): Promise<string> => {
   return hashHex;
 };
 
-const REPLICACHE_ENDPOINT = import.meta.env.VITE_REPLICACHE_ENDPOINT;
+const REPLICACHE_ENDPOINT = process.env.NEXT_PUBLIC_REPLICACHE_ENDPOINT;
 
 const newRep = ({
   userKey,
@@ -266,15 +265,16 @@ const newRep = ({
   userKey: string;
   hashedKey: string;
 }) => {
-  return new Replicache({
+  const rep = new Replicache({
     name: `cpa-${hashedKey}`,
-    licenseKey: REPLICACHE_LICENSE,
     pushURL: `${REPLICACHE_ENDPOINT}/push`,
     pullURL: `${REPLICACHE_ENDPOINT}/pull`,
     auth: `Bearer ${userKey}`,
     mutators,
     pullInterval: 20000,
   });
+  pullAfterPush(rep);
+  return rep;
 };
 
 const ReplicacheContext = createContext<
@@ -335,4 +335,69 @@ export const ReplicacheWrapper: React.FC<{
       {rep === 'initializing' ? null : props.render()}
     </ReplicacheContext.Provider>
   );
+};
+
+export type SyncStatus = 'synced' | 'pending' | 'offline';
+
+/**
+ * Attaches Replicache's sync / online listeners. Kept outside the hook so the
+ * React compiler doesn't flag assigning properties on the Replicache instance.
+ * Replicache only supports a single onSync / onOnlineChange listener.
+ */
+const listenToSync = (
+  rep: Replicache<typeof mutators>,
+  onSyncDone: () => void,
+  onOnlineChange: (online: boolean) => void,
+): (() => void) => {
+  const unwatch = rep.experimentalWatch(onSyncDone);
+  rep.onSync = (syncing) => {
+    if (!syncing) onSyncDone();
+  };
+  rep.onOnlineChange = onOnlineChange;
+  onOnlineChange(rep.online);
+  return () => {
+    unwatch();
+    rep.onSync = null;
+    rep.onOnlineChange = null;
+  };
+};
+
+/**
+ * Reports whether there are local mutations the server hasn't confirmed yet.
+ * Re-checks after every local write (experimentalWatch) and after every
+ * push/pull finishes (onSync), since a pull can confirm mutations without
+ * changing any data.
+ */
+export const useSyncStatus = (): {
+  status: SyncStatus;
+  pendingCount: number;
+} => {
+  const rep = useReplicache();
+  const [pendingCount, setPendingCount] = useState(0);
+  const [online, setOnline] = useState(true);
+
+  useEffect(() => {
+    if (rep == null) {
+      return;
+    }
+    let cancelled = false;
+    const refresh = () => {
+      rep
+        .experimentalPendingMutations()
+        .then((m) => {
+          if (!cancelled) setPendingCount(m.length);
+        })
+        .catch(() => {});
+    };
+    const stop = listenToSync(rep, refresh, setOnline);
+    refresh();
+    return () => {
+      cancelled = true;
+      stop();
+    };
+  }, [rep]);
+
+  const status: SyncStatus =
+    pendingCount === 0 ? 'synced' : online ? 'pending' : 'offline';
+  return { status, pendingCount };
 };

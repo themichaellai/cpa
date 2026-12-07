@@ -1,33 +1,27 @@
 import { useState } from 'react';
 import { LocalDate } from '@js-joda/core';
 import { Button, Theme } from '@radix-ui/themes';
+import Link from 'next/link';
 
 import { UserWrapper } from './store/user';
 import { ReplicacheWrapper } from './replicache';
 import Calendar from './Calendar';
+import { useCurrentDate } from './time';
 import BottomSheet from './BottomSheet';
 import './App.module.css';
-import SettingsScreen from './Settings';
 
 function App() {
-  const [currentScreen, setCurrentScreen] = useState<'main' | 'settings'>(
-    'main',
-  );
-
   return (
     <Theme accentColor="purple" hasBackground={false}>
-      {currentScreen === 'main' ? (
-        <MainApp goToSettings={() => setCurrentScreen('settings')} />
-      ) : (
-        <Settings />
-      )}
+      <MainApp />
     </Theme>
   );
 }
 
-function MainApp({ goToSettings }: { goToSettings: () => void }) {
-  const [selectedDate, setSelectedDate] = useState<LocalDate>(LocalDate.now());
-  const [activeStartDate, setActiveStartDate] = useState<LocalDate | null>(() =>
+function MainApp() {
+  const today = useCurrentDate();
+  const [selectedDate, setSelectedDate] = useState<LocalDate>(today);
+  const [activeStartDate, setActiveStartDate] = useState<LocalDate>(() =>
     selectedDate.withDayOfMonth(1),
   );
 
@@ -45,33 +39,22 @@ function MainApp({ goToSettings }: { goToSettings: () => void }) {
               <>
                 <Calendar
                   value={selectedDate}
-                  onChange={setSelectedDate}
+                  onChange={changeSelectedDate}
+                  today={today}
                   activeStartDate={activeStartDate}
                   onActiveStartDateChange={setActiveStartDate}
                 />
-                <BottomSheet
-                  selectedDate={selectedDate}
-                  setSelectedDate={changeSelectedDate}
-                  className="mt-5"
-                />
+                <BottomSheet selectedDate={selectedDate} className="mt-5" />
               </>
             )}
           />
         </div>
         <div className="mx-5 mt-5 mb-3">
-          <Button variant="ghost" onClick={() => goToSettings()} size="1">
-            ⚙️ Settings
+          <Button asChild variant="ghost" size="1">
+            <Link href="/settings">⚙️ Settings</Link>
           </Button>
         </div>
       </div>
-    </UserWrapper>
-  );
-}
-
-function Settings() {
-  return (
-    <UserWrapper>
-      <SettingsScreen />
     </UserWrapper>
   );
 }

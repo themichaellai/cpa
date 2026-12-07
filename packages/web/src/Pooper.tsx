@@ -1,17 +1,11 @@
-import { useCallback, useMemo } from 'react';
-import {
-  DateTimeFormatter,
-  LocalDate,
-  LocalTime,
-  ZoneId,
-  ZonedDateTime,
-} from '@js-joda/core';
+import { useCallback, useMemo, useState } from 'react';
+import { LocalDate } from '@js-joda/core';
 import { Button, Card, ContextMenu, Flex, Switch } from '@radix-ui/themes';
 import clsx from 'clsx';
 import { useSubscribe } from 'replicache-react';
 import { Maybe, Nothing } from 'purify-ts/Maybe';
 
-import { IsoDate, IsoDateTime, now } from './time';
+import { IsoDate, IsoDateTime, now, zonedAt } from './time';
 import { useReplicache, FrontendDay } from './replicache';
 import TimePicker from './components/TimePicker';
 
@@ -40,9 +34,15 @@ const Pooper: React.FC<{
     () => dayRep.map((d) => d.poops).orDefault([]),
     [dayRep],
   );
+  // Only cards added from this screen animate in. Cards that load with the
+  // day (on mount or when switching dates) appear instantly.
+  const [addedPoopIds, setAddedPoopIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const addPoop = useCallback(() => {
     const repId = dayRep.map((d) => d.id).orDefault(crypto.randomUUID());
     const poopId = crypto.randomUUID();
+    setAddedPoopIds((ids) => new Set(ids).add(poopId));
     rep?.mutate.addPoop({
       id: repId,
       date: date.toString() as IsoDate,
@@ -68,11 +68,11 @@ const Pooper: React.FC<{
 
         const changeTime = (timeOffsetMillis: number) => {
           dayRep.ifJust((d) => {
-            const newtime: IsoDateTime = ZonedDateTime.of(
-              date,
-              LocalTime.ofSecondOfDay(Math.floor(timeOffsetMillis / 1000)),
-              ZoneId.systemDefault(),
-            ).format(DateTimeFormatter.ISO_ZONED_DATE_TIME) as IsoDateTime;
+            const newtime = zonedAt(date, timeOffsetMillis / 1000);
+            if (newtime == null) {
+              // Cleared or out-of-range time input; don't send a mutation.
+              return;
+            }
             rep?.mutate.setPoop({
               id: d.id,
               date: d.date as IsoDate,
@@ -91,14 +91,14 @@ const Pooper: React.FC<{
             });
           });
         };
-        const dayId = dayRep.map((d) => d.id).orDefault('unknown');
         return (
-          <ContextMenu.Root key={`${dayId}-${idx}`}>
+          <ContextMenu.Root key={poop.id}>
             <ContextMenu.Trigger>
               <Card
                 className={clsx(
                   poops.length === idx + 1 ? '' : 'mb-2',
                   'select-none',
+                  addedPoopIds.has(poop.id) && 'poop-card-enter',
                 )}
               >
                 <Flex align="center" gap="1" className="mb-4 select-none">
@@ -129,7 +129,7 @@ const Pooper: React.FC<{
           </ContextMenu.Root>
         );
       }),
-    [poops, dayRep, rep, date],
+    [poops, dayRep, rep, date, addedPoopIds],
   );
 
   return (

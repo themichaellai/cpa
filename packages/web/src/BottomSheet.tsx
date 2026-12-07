@@ -1,11 +1,4 @@
-import {
-  convert,
-  DateTimeFormatter,
-  LocalDate,
-  LocalTime,
-  ZonedDateTime,
-  ZoneId,
-} from '@js-joda/core';
+import { convert, LocalDate } from '@js-joda/core';
 import clsx from 'clsx';
 import { Button, Card, Flex } from '@radix-ui/themes';
 import { Maybe } from 'purify-ts/Maybe';
@@ -13,18 +6,17 @@ import { useSubscribe } from 'replicache-react';
 
 import SegmentedButton from './components/SegmentedButton';
 import TimePicker from './components/TimePicker';
-import { IsoDateTime } from './time';
+import { IsoDateTime, zonedAt, zonedNowOn } from './time';
 import Pooper from './Pooper';
 import { FrontendDay, useReplicache } from './replicache';
+import { isMobileDevice } from './utils/device';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 function BottomSheet({
   selectedDate,
-  setSelectedDate,
   className,
 }: {
   selectedDate: LocalDate | null;
-  setSelectedDate: (date: LocalDate) => void;
   className?: string;
 }) {
   const rep = useReplicache();
@@ -35,7 +27,6 @@ function BottomSheet({
     <BottomSheetContents
       key={selectedDate.toString()}
       selectedDate={selectedDate}
-      setSelectedDate={setSelectedDate}
       className={className}
     />
   );
@@ -85,11 +76,9 @@ const useSetCommentState = (
 
 function BottomSheetContents({
   selectedDate,
-  setSelectedDate,
   className,
 }: {
   selectedDate: LocalDate;
-  setSelectedDate: (date: LocalDate) => void;
   className?: string;
 }) {
   const rep = useReplicache();
@@ -113,11 +102,6 @@ function BottomSheetContents({
     },
   );
 
-  const isToday = useMemo(() => {
-    const now = LocalDate.now();
-    return now.equals(selectedDate);
-  }, [selectedDate]);
-
   const [comment, setComment] = useSetCommentState(rep, selectedDate, dayRep);
 
   useEffect(() => {
@@ -133,18 +117,14 @@ function BottomSheetContents({
   }
 
   const setWakeUp = (timeOffsetMillis?: number) => {
-    const time: IsoDateTime =
+    const time: IsoDateTime | null =
       timeOffsetMillis == null
-        ? (ZonedDateTime.of(
-            selectedDate,
-            LocalTime.now(),
-            ZoneId.systemDefault(),
-          ).format(DateTimeFormatter.ISO_ZONED_DATE_TIME) as IsoDateTime)
-        : (ZonedDateTime.of(
-            selectedDate,
-            LocalTime.ofSecondOfDay(Math.floor(timeOffsetMillis / 1000)),
-            ZoneId.systemDefault(),
-          ).format(DateTimeFormatter.ISO_ZONED_DATE_TIME) as IsoDateTime);
+        ? zonedNowOn(selectedDate)
+        : zonedAt(selectedDate, timeOffsetMillis / 1000);
+    if (time == null) {
+      // Cleared or out-of-range time input; don't send a mutation.
+      return;
+    }
     const repId = dayRep.map((d) => d.id).orDefault(crypto.randomUUID());
     rep?.mutate.setDayV2({
       date: selectedDate.toString(),
@@ -231,22 +211,11 @@ function BottomSheetContents({
     },
   ];
 
-  const goToToday = () => {
-    setSelectedDate(LocalDate.now());
-  };
-
   return (
     <div className={className}>
-      <div className="flex items-center gap-3">
-        <h1 className={clsx('text-xl', 'font-bold')}>
-          {localDateToDisplay(selectedDate)}
-        </h1>
-        {isToday ? null : (
-          <Button variant="soft" size="1" onClick={goToToday}>
-            &#x2934; Today
-          </Button>
-        )}
-      </div>
+      <h1 className={clsx('text-xl', 'font-bold')}>
+        {localDateToDisplay(selectedDate)}
+      </h1>
       {controls.map(({ label, labelAlignStart, el }) => (
         <Card key={label} className={clsx('mt-5')}>
           <Flex align={labelAlignStart ? 'start' : 'center'}>
@@ -272,6 +241,8 @@ function NotesField({
     value: string;
     showingSave: boolean;
   } | null>(null);
+
+  const isMobile = useMemo(() => isMobileDevice(), []);
 
   const buttons =
     dirtyState == null || !dirtyState.showingSave ? null : (
@@ -326,6 +297,23 @@ function NotesField({
         onBlur={() => {
           if (dirtyState != null && dirtyState.value === cleanValue) {
             setDirtyState(null);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            if (isMobile) {
+              // On mobile: Enter creates newline, only submit via button
+              return;
+            } else {
+              // On desktop: Enter submits (unless Shift+Enter for newline)
+              if (!e.shiftKey) {
+                e.preventDefault();
+                if (dirtyState?.showingSave) {
+                  setNotes(dirtyState.value);
+                  setDirtyState(null);
+                }
+              }
+            }
           }
         }}
       />
