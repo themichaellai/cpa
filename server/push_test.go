@@ -414,7 +414,6 @@ func pullAll(t *testing.T, db *sqlx.DB, password string, clientGroupId string) p
 // carries day B; it must remove the poop anyway.
 func TestPushRemovePoopWithOtherClientsDayId(t *testing.T) {
 	db := setUpDb(t)
-	db.SetMaxOpenConns(1) // every connection to ":memory:" is a separate database
 	clientGroupId := "3387a3ad-8cc4-46d2-b191-b9caca7ae2d4"
 	client0 := "client0-967e-43ff-8900-ae1812ad8ee0"
 	client1 := "client1-967e-43ff-8900-ae1812ad8ee0"
@@ -459,7 +458,6 @@ func TestPushRemovePoopWithOtherClientsDayId(t *testing.T) {
 // when the poop ID is right.
 func TestPushRemovePoopInOtherSpace(t *testing.T) {
 	db := setUpDb(t)
-	db.SetMaxOpenConns(1) // every connection to ":memory:" is a separate database
 	ownerGroupId := "owner-group-46d2-b191-b9caca7ae2d4"
 	otherGroupId := "other-group-46d2-b191-b9caca7ae2d4"
 	dayId := "80491861-aeb7-4c7f-bdce-81fb7bbf5737"
@@ -491,7 +489,6 @@ func TestPushRemovePoopInOtherSpace(t *testing.T) {
 // Removing a poop twice (e.g. from two clients) is a no-op the second time.
 func TestPushRemovePoopTwice(t *testing.T) {
 	db := setUpDb(t)
-	db.SetMaxOpenConns(1) // every connection to ":memory:" is a separate database
 	clientGroupId := "3387a3ad-8cc4-46d2-b191-b9caca7ae2d4"
 	dayId := "80491861-aeb7-4c7f-bdce-81fb7bbf5737"
 	poopId := "f25411c9-bb88-4e03-9a00-2b4410f93e0f"
