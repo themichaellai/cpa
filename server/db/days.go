@@ -10,7 +10,7 @@ import (
 	"github.com/go-jet/jet/v2/sqlite"
 	"github.com/jmoiron/sqlx"
 	"github.com/sirupsen/logrus"
-	. "github.com/themichaellai/cpa/gen/table"
+	"github.com/themichaellai/cpa/gen/table"
 )
 
 type DinnerSize string
@@ -50,28 +50,28 @@ func getOrCreateDay(
 	}
 	var existingDayId dayIdResult
 	existingDayQuery, existingDayArgs := sqlite.
-		SELECT(Days.ID.AS("id")).
-		FROM(Days).
+		SELECT(table.Days.ID.AS("id")).
+		FROM(table.Days).
 		WHERE(
-			Days.Date.EQ(sqlite.String(string(date))).
-				AND(Days.SpaceID.EQ(sqlite.Int64(spaceId))),
+			table.Days.Date.EQ(sqlite.String(string(date))).
+				AND(table.Days.SpaceID.EQ(sqlite.Int64(spaceId))),
 		).Sql()
 
 	if err := tx.GetContext(ctx, &existingDayId, existingDayQuery, existingDayArgs...); err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			return 0, fmt.Errorf("could not query day: %w", err)
 		}
-		newDayQuery, newDayArgs := Days.INSERT(
-			Days.ExternalID,
-			Days.Date,
-			Days.SpaceID,
-			Days.LastModifiedVersion,
+		newDayQuery, newDayArgs := table.Days.INSERT(
+			table.Days.ExternalID,
+			table.Days.Date,
+			table.Days.SpaceID,
+			table.Days.LastModifiedVersion,
 		).VALUES(
 			sqlite.String(dayExternalId),
 			sqlite.String(string(date)),
 			sqlite.Int64(spaceId),
 			sqlite.Int64(0),
-		).RETURNING(Days.ID.AS("id")).Sql()
+		).RETURNING(table.Days.ID.AS("id")).Sql()
 		var newDayId dayIdResult
 		if err := tx.GetContext(ctx, &newDayId, newDayQuery, newDayArgs...); err != nil {
 			return 0, fmt.Errorf("could not insert day: %w", err)
@@ -124,13 +124,13 @@ func SetDay(
 	if err != nil {
 		return fmt.Errorf("SetWakeUpTime: %w", err)
 	}
-	res, err := Days.UPDATE(
-		Days.WakeUpTime,
-		Days.WakeUpTimeUtc,
-		Days.WakeUpTimeTz,
-		Days.LastModifiedVersion,
-		Days.DinnerSize,
-		Days.Comment,
+	res, err := table.Days.UPDATE(
+		table.Days.WakeUpTime,
+		table.Days.WakeUpTimeUtc,
+		table.Days.WakeUpTimeTz,
+		table.Days.LastModifiedVersion,
+		table.Days.DinnerSize,
+		table.Days.Comment,
 	).
 		SET(
 			timeToSqliteTime(wakeUpTime),
@@ -140,7 +140,7 @@ func SetDay(
 			dinnerSize.ToSql(),
 			stringToSqliteString(comment),
 		).
-		WHERE(Days.ID.EQ(sqlite.Int32(dayId))).
+		WHERE(table.Days.ID.EQ(sqlite.Int32(dayId))).
 		ExecContext(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("could not update day: %w", err)
@@ -170,12 +170,12 @@ func SetDayV2(
 	if err != nil {
 		return fmt.Errorf("SetDayV2: %w", err)
 	}
-	res, err := Days.UPDATE(
-		Days.WakeUpTime,
-		Days.WakeUpTimeUtc,
-		Days.WakeUpTimeTz,
-		Days.LastModifiedVersion,
-		Days.DinnerSize,
+	res, err := table.Days.UPDATE(
+		table.Days.WakeUpTime,
+		table.Days.WakeUpTimeUtc,
+		table.Days.WakeUpTimeTz,
+		table.Days.LastModifiedVersion,
+		table.Days.DinnerSize,
 	).
 		SET(
 			timeToSqliteTime(wakeUpTime),
@@ -184,7 +184,7 @@ func SetDayV2(
 			sqlite.Int64(lastModifiedVersion),
 			dinnerSize.ToSql(),
 		).
-		WHERE(Days.ID.EQ(sqlite.Int32(dayId))).
+		WHERE(table.Days.ID.EQ(sqlite.Int32(dayId))).
 		ExecContext(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("could not update day: %w", err)
@@ -212,15 +212,15 @@ func SetComment(
 	if err != nil {
 		return fmt.Errorf("SetComment: %w", err)
 	}
-	res, err := Days.UPDATE(
-		Days.Comment,
-		Days.LastModifiedVersion,
+	res, err := table.Days.UPDATE(
+		table.Days.Comment,
+		table.Days.LastModifiedVersion,
 	).
 		SET(
 			stringToSqliteString(comment),
 			sqlite.Int64(lastModifiedVersion),
 		).
-		WHERE(Days.ID.EQ(sqlite.Int32(dayId))).
+		WHERE(table.Days.ID.EQ(sqlite.Int32(dayId))).
 		ExecContext(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("could not update day comment: %w", err)
@@ -251,31 +251,31 @@ func AddPoop(
 	if err != nil {
 		return err
 	}
-	newPoopQuery, newPoopArgs := Poops.INSERT(
-		Poops.ExternalID,
-		Poops.DayID,
-		Poops.Time,
-		Poops.TimeUtc,
-		Poops.TimeTz,
+	newPoopQuery, newPoopArgs := table.Poops.INSERT(
+		table.Poops.ExternalID,
+		table.Poops.DayID,
+		table.Poops.Time,
+		table.Poops.TimeUtc,
+		table.Poops.TimeTz,
 	).VALUES(
 		sqlite.String(poopExternalId),
 		sqlite.Int32(dayId),
 		timeToSqliteTime(&time),
 		timeToSqliteUtcTime(&time),
 		sqlite.String(timeTz.String()),
-	).RETURNING(Poops.ID).Sql()
+	).RETURNING(table.Poops.ID).Sql()
 	var newPoopId int32
 	if err := tx.GetContext(ctx, &newPoopId, newPoopQuery, newPoopArgs...); err != nil {
 		return fmt.Errorf("could not insert poop: %w", err)
 	}
 
 	// Update version on the day
-	res, err := Days.UPDATE(
-		Days.LastModifiedVersion,
+	res, err := table.Days.UPDATE(
+		table.Days.LastModifiedVersion,
 	).SET(
 		sqlite.Int64(dayNewVersion),
 	).WHERE(
-		Days.ID.EQ(sqlite.Int32(dayId)),
+		table.Days.ID.EQ(sqlite.Int32(dayId)),
 	).ExecContext(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("could not update day version: %w", err)
@@ -303,12 +303,12 @@ func updateDayVersion(
 	dayId int64,
 	dayNewVersion int64,
 ) error {
-	res, err := Days.UPDATE(
-		Days.LastModifiedVersion,
+	res, err := table.Days.UPDATE(
+		table.Days.LastModifiedVersion,
 	).SET(
 		sqlite.Int64(dayNewVersion),
 	).WHERE(
-		Days.ID.EQ(sqlite.Int32(int32(dayId))),
+		table.Days.ID.EQ(sqlite.Int32(int32(dayId))),
 	).ExecContext(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("could not update day version: %w", err)
@@ -349,19 +349,19 @@ func SetPoop(
 	if onRun {
 		timeIntoRunMins = sqlite.Int64(0)
 	}
-	updatedPoopRes, err := Poops.UPDATE(
-		Poops.Time,
-		Poops.TimeUtc,
-		Poops.TimeTz,
-		Poops.TimeIntoRunMinutes,
+	updatedPoopRes, err := table.Poops.UPDATE(
+		table.Poops.Time,
+		table.Poops.TimeUtc,
+		table.Poops.TimeTz,
+		table.Poops.TimeIntoRunMinutes,
 	).SET(
 		timeToSqliteTime(&time),
 		timeToSqliteUtcTime(&time),
 		sqlite.String(timeTz.String()),
 		timeIntoRunMins,
 	).WHERE(
-		Poops.ExternalID.EQ(sqlite.String(poopExternalId)).AND(
-			Poops.DayID.EQ(sqlite.Int32(dayId)),
+		table.Poops.ExternalID.EQ(sqlite.String(poopExternalId)).AND(
+			table.Poops.DayID.EQ(sqlite.Int32(dayId)),
 		)).ExecContext(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("could not update poop: %w", err)
@@ -398,14 +398,14 @@ func RemovePoop(
 	poopExternalId string,
 ) error {
 	existingPoopQuery, existingPoopArgs := sqlite.SELECT(
-		Poops.ID.AS("id"),
-		Poops.DayID.AS("day_id"),
+		table.Poops.ID.AS("id"),
+		table.Poops.DayID.AS("day_id"),
 	).
-		FROM(Poops.INNER_JOIN(Days, Poops.DayID.EQ(Days.ID))).
+		FROM(table.Poops.INNER_JOIN(table.Days, table.Poops.DayID.EQ(table.Days.ID))).
 		WHERE(
-			Poops.ExternalID.EQ(sqlite.String(poopExternalId)).
-				AND(Days.SpaceID.EQ(sqlite.Int64(spaceId))).
-				AND(Poops.DeletedAt.IS_NULL()),
+			table.Poops.ExternalID.EQ(sqlite.String(poopExternalId)).
+				AND(table.Days.SpaceID.EQ(sqlite.Int64(spaceId))).
+				AND(table.Poops.DeletedAt.IS_NULL()),
 		).Sql()
 	var existingPoop struct {
 		Id    int64 `db:"id"`
@@ -423,11 +423,11 @@ func RemovePoop(
 		return fmt.Errorf("could not query poop: %w", err)
 	}
 	deletedAt := time.Now()
-	if _, err := Poops.UPDATE(
-		Poops.DeletedAt,
+	if _, err := table.Poops.UPDATE(
+		table.Poops.DeletedAt,
 	).SET(timeToSqliteTime(&deletedAt)).
 		WHERE(
-			Poops.ID.EQ(sqlite.Int64(existingPoop.Id)),
+			table.Poops.ID.EQ(sqlite.Int64(existingPoop.Id)),
 		).ExecContext(ctx, tx); err != nil {
 		return fmt.Errorf("could not delete poop: %w", err)
 	}

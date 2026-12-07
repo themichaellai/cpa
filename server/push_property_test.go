@@ -554,7 +554,7 @@ func runPushPullModel(t *testing.T) {
 	start := time.Now()
 	hegel.Test(t, func(ht *hegel.T) {
 		db := setUpDb(ht)
-		defer db.Close()
+		defer func() { _ = db.Close() }()
 		hegel.RunStateful(ht, newPushMachine(db)) // up to 50 steps (Hegel's default)
 	}, hegel.WithTestCases(pmCases(t)))
 	t.Logf("ran in %s", time.Since(start))
