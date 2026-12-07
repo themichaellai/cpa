@@ -20,7 +20,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.22.1'
+          go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
 
@@ -39,5 +39,5 @@ jobs:
       - name: Run linter
         uses: golangci/golangci-lint-action@v8
         with:
-          version: v2.1.6
+          version: v2.15.0
           args: ./server/...
