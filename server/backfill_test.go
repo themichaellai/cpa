@@ -114,7 +114,7 @@ func TestRunBackfillUtcOnFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "db.sqlite")
 	fileDb, err := sqlx.Open("sqlite3", path)
 	require.NoError(t, err)
-	defer fileDb.Close()
+	defer func() { _ = fileDb.Close() }()
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.Up(fileDb.DB, "../migrations"))
 	insertOldStyleRows(t, fileDb)

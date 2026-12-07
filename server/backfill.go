@@ -43,7 +43,7 @@ func runBackfillUtc() error {
 	if err != nil {
 		return fmt.Errorf("could not open database %q: %w", env.DbPath, err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	db.SetMaxOpenConns(1)
 	setPragmas(db)
 
