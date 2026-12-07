@@ -215,25 +215,17 @@ export const mutators = {
       onRun: boolean;
     },
   ) {
-    const day = (await tx.get(`day/${id}`)) as FrontendDay | null;
-    if (day == null) {
+    const day = await findDayWithPoop(tx, id, poopId);
+    if (day == null || day.date !== date) {
       return;
     }
-    if (typeof day !== 'object' || day.date !== date) {
-      return;
-    }
-    const poopIdx = day.poops.findIndex((p) => p.id === poopId);
-    if (poopIdx === -1) {
-      return;
-    }
-    const newPoops = [...day.poops];
-    newPoops.splice(poopIdx, 1, {
-      ...newPoops[poopIdx],
-      time,
-      run: onRun ? { timeIntoRunMinutes: 0 } : null,
-    });
+    const newPoops = day.poops.map((p) =>
+      p.id === poopId
+        ? { ...p, time, run: onRun ? { timeIntoRunMinutes: 0 } : null }
+        : p,
+    );
     const newDay = {
-      id,
+      id: day.id,
       date,
       coffee: day?.coffee ?? null,
       dinner: day?.dinner ?? null,
@@ -241,7 +233,7 @@ export const mutators = {
       poops: newPoops,
       comment: day?.comment ?? null,
     } as const satisfies FrontendDay;
-    await tx.set(`day/${id}`, newDay as unknown as ReadonlyJSONObject);
+    await tx.set(`day/${day.id}`, newDay as unknown as ReadonlyJSONObject);
   },
   async removePoop(
     tx: WriteTransaction,

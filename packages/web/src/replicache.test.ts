@@ -72,28 +72,21 @@ describe('setPoop', () => {
     ]);
   });
 
-  // Known bug, found by replicache.property.test.ts. This client added p1
-  // under its own day ID "b", then another device's day "a" for the same date
-  // reached the server first. On the next pull Replicache replays the pending
-  // addPoop, which lands in "a" (it finds the day by date), but the pending
-  // setPoop looks only at "day/b" and does nothing. The server finds the day
-  // by date and applies the edit, so the screen shows the old time and run
-  // until the server acknowledges the setPoop. setPoop should find the day by
-  // date, as the server does (or by the poop, as removePoop does).
-  test.todo(
-    "updates a poop that ended up under another client's day",
-    async () => {
-      const { tx, store } = fakeTx([day('a', ['p1'])]);
-      await mutators.setPoop(tx, {
-        id: 'b',
-        date: '2024-09-05' as IsoDate,
-        poopId: 'p1',
-        time,
-        onRun: true,
-      });
-      expect(store('a').poops).toEqual([
-        { id: 'p1', time, run: { timeIntoRunMinutes: 0 } },
-      ]);
-    },
-  );
+  // Found by replicache.property.test.ts: this client added p1 under its own
+  // day ID "b", then another device's day "a" for the same date reached the
+  // server first. On the next pull the replayed addPoop lands in "a" (it finds
+  // the day by date), so the replayed setPoop must find p1 there too.
+  test("updates a poop that ended up under another client's day", async () => {
+    const { tx, store } = fakeTx([day('a', ['p1'])]);
+    await mutators.setPoop(tx, {
+      id: 'b',
+      date: '2024-09-05' as IsoDate,
+      poopId: 'p1',
+      time,
+      onRun: true,
+    });
+    expect(store('a').poops).toEqual([
+      { id: 'p1', time, run: { timeIntoRunMinutes: 0 } },
+    ]);
+  });
 });

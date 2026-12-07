@@ -15,8 +15,7 @@
  * short one and prints it.
  *
  * CLIENT_MUTATORS_CASES=N runs N cases (default 300; pass bun test --timeout
- * for large N), and
- * CLIENT_MUTATORS_KNOWN_BUGS=1 also runs the variant that reaches known bugs.
+ * for large N).
  */
 import { expect, test } from 'bun:test';
 import * as hegel from '@hegeldev/hegel';
@@ -250,8 +249,6 @@ interface State {
   /** This device's Replicache store: the snapshot plus its pending ops. */
   store: Map<string, unknown>;
   fresh: number;
-  /** Whether to draw the inputs that reach known bugs. */
-  knownBugs: boolean;
 }
 
 const freshId = (s: State, prefix: string) => `${prefix}-${++s.fresh}`;
@@ -292,18 +289,15 @@ const drawOp = (
   tc: hegel.TestCase,
   s: State,
   view: View,
-  {
-    stale,
-    canSetPoop,
-  }: { stale: boolean; canSetPoop: (dayId: string) => boolean },
+  { stale }: { stale: boolean },
 ): Op => {
   const dayIdFor = (date: string) =>
     (!stale && view.dayIds.get(date)) || freshId(s, 'day');
-  const drawPoop = (filter: (dayId: string) => boolean) => {
-    const seen = view.poops.filter((p) => filter(p.dayId));
+  const drawPoop = () => {
+    const seen = view.poops;
     const unknown = tc.draw(gs.weightedBooleans(0.1), 'unknown poop');
     if (unknown || seen.length === 0) {
-      const dates = [...view.dayIds].filter(([, id]) => filter(id));
+      const dates = [...view.dayIds];
       tc.assume(dates.length > 0);
       const [date, dayId] = tc.draw(gs.sampledFrom(dates), 'date');
       return { id: freshId(s, 'poop'), date, dayId };
@@ -335,7 +329,7 @@ const drawOp = (
       };
     }
     case 'setPoop': {
-      const poop = drawPoop(canSetPoop);
+      const poop = drawPoop();
       return {
         name,
         args: {
@@ -348,7 +342,7 @@ const drawOp = (
       };
     }
     case 'removePoop': {
-      const poop = drawPoop(() => true);
+      const poop = drawPoop();
       return {
         name,
         args: { id: stale ? freshId(s, 'day') : poop.dayId, poopId: poop.id },
@@ -391,15 +385,7 @@ const machine: hegel.stateful.StateMachine<State> = {
     localOp: {
       weight: 3,
       apply: async (tc: hegel.TestCase, s: State) => {
-        // Known bug: setPoop misses when the day ID it was given is not the
-        // one in the store, which happens when another device's day for the
-        // date reaches the server first. See replicache.test.ts. So unless
-        // knownBugs, setPoop only targets days the server has under that ID.
-        const snapshotIds = new Set([...s.snapshot.values()].map((d) => d.id));
-        const op = drawOp(tc, s, viewOf(s.store), {
-          stale: false,
-          canSetPoop: (dayId) => s.knownBugs || snapshotIds.has(dayId),
-        });
+        const op = drawOp(tc, s, viewOf(s.store), { stale: false });
         tc.note(`device runs ${describeOp(op)}`);
         s.pending.push(op);
         await runMutator(s.store, op);
@@ -410,10 +396,7 @@ const machine: hegel.stateful.StateMachine<State> = {
     // That device may not have pulled lately, so may use its own day IDs.
     serverOp: async (tc, s) => {
       const stale = tc.draw(gs.booleans(), 'other device is stale');
-      const op = drawOp(tc, s, viewOf(pulledStore(s.snapshot)), {
-        stale,
-        canSetPoop: () => true,
-      });
+      const op = drawOp(tc, s, viewOf(pulledStore(s.snapshot)), { stale });
       tc.note(`another device's ${describeOp(op)} reaches the server`);
       applyToModel(s.snapshot, op);
       await rebase(s);
@@ -453,7 +436,7 @@ const machine: hegel.stateful.StateMachine<State> = {
   },
 };
 
-const run = (knownBugs: boolean) =>
+test('client mutators agree with the server', () =>
   hegel.testAsync(
     async (tc) => {
       await hegel.stateful.runAsync(tc, machine, {
@@ -461,15 +444,7 @@ const run = (knownBugs: boolean) =>
         pending: [],
         store: new Map(),
         fresh: 0,
-        knownBugs,
       });
     },
     { testCases: Number(process.env.CLIENT_MUTATORS_CASES ?? 300) },
-  );
-
-test('client mutators agree with the server', () => run(false));
-
-test.skipIf(process.env.CLIENT_MUTATORS_KNOWN_BUGS !== '1')(
-  'client mutators agree with the server, including known bugs',
-  () => run(true),
-);
+  ));
