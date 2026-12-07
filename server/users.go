@@ -19,12 +19,19 @@ type user struct {
 
 var salt = []byte("chemoserotherapy-inbreather-glummy")
 
+// hashPassword derives the user's lookup key from their password. Changing the
+// parameters would orphan every existing user. Tests replace it with a cached
+// wrapper (see main_test.go) to avoid paying for argon2 on every request.
+var hashPassword = func(password string) string {
+	return hex.EncodeToString(argon2.IDKey([]byte(password), salt, 3, 64*1024, 2, 32))
+}
+
 func getOrCreateUser(
 	ctx context.Context,
 	db *sqlx.Tx,
 	password string,
 ) (user, error) {
-	hash := hex.EncodeToString(argon2.IDKey([]byte(password), salt, 3, 64*1024, 2, 32))
+	hash := hashPassword(password)
 	var u user
 	if err := db.GetContext(ctx, &u, `
     SELECT

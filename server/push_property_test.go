@@ -17,8 +17,8 @@ package main
 // makes a client pull incrementally from its previous cookie, applies the patch
 // to its previous pull result and checks that against the model too.
 //
-// Every push/pull runs argon2 on the user password (~80ms), so the case and
-// step counts are deliberately small.
+// The argon2 password hash is cached across tests (see main_test.go), so each
+// push/pull costs only the database work.
 
 import (
 	"context"
@@ -40,8 +40,8 @@ import (
 const (
 	pmPassword      = "property-test"
 	pmClientGroupId = "cg-property-test"
-	pmTestCases     = 8
-	pmSteps         = 25
+	pmTestCases     = 200
+	pmSteps         = 50
 )
 
 var (
