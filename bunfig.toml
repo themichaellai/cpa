@@ -1,0 +1,4 @@
+[install]
+# Don't install package versions published less than 5 days ago, to avoid
+# pulling in freshly compromised releases.
+minimumReleaseAge = 432000 # 5 days, in seconds
