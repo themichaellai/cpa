@@ -443,7 +443,6 @@ func push(
 						tx,
 						space.Id,
 						nextVersion,
-						mutation.DayId,
 						mutation.PoopId,
 					); err != nil {
 						return struct{}{}, false, fmt.Errorf("could not remove poop: %w", err)

@@ -24,8 +24,7 @@ package main
 // offset the client sent.
 //
 // Running it: PUSH_PROPERTY_CASES=N runs more cases (default 200; go test
-// -short runs 10), PUSH_PROPERTY_VERBOSE=1 keeps server logs, and
-// PUSH_PROPERTY_KNOWN_BUGS=1 runs the skipped known-bug test. Hegel saves
+// -short runs 10) and PUSH_PROPERTY_VERBOSE=1 keeps server logs. Hegel saves
 // failing cases in .hegel/ and replays them first on the next run.
 
 import (
@@ -126,21 +125,14 @@ type pmDay struct {
 	poops     map[string]pmPoop
 }
 
-// pmModel is the expected server state: one day per date.
+// pmModel is the expected server state: one day per date. Clients that had
+// not yet seen another client's day for a date make up their own day ID, and
+// the server folds both into the same day (by date), keeping the first ID.
 type pmModel struct {
-	// See TestPushPullModelRemovePoopWithOtherDayId. When false, the model
-	// matches the server's current behaviour: removePoop only finds the day
-	// by the exact ID the server stored.
-	removeViaAnyDayId bool
-	days              map[string]*pmDay // date -> day
-	// Every day ID any client has sent along with a date. Clients that had
-	// not yet seen another client's day for a date make up their own ID, and
-	// the server folds both into the same day (by date).
-	dayIdDate map[string]string
+	days map[string]*pmDay // date -> day
 }
 
 func (m *pmModel) getOrCreate(dayId, date string) *pmDay {
-	m.dayIdDate[dayId] = date
 	d, ok := m.days[date]
 	if !ok {
 		d = &pmDay{id: dayId, date: date, poops: map[string]pmPoop{}}
@@ -159,16 +151,10 @@ func (m *pmModel) apply(op pmOp) {
 			d.poops[op.poopId] = pmPoop{time: op.timeRendered, utc: op.timeUtc, onRun: op.onRun}
 		}
 	case "removePoop":
-		if m.removeViaAnyDayId {
-			if date, ok := m.dayIdDate[op.dayId]; ok {
-				delete(m.days[date].poops, op.poopId)
-			}
-			return
-		}
+		// Poop IDs are unique, so the poop is removed from whichever day
+		// holds it, whatever day ID the client sent.
 		for _, d := range m.days {
-			if d.id == op.dayId {
-				delete(d.poops, op.poopId)
-			}
+			delete(d.poops, op.poopId)
 		}
 	case "setDayV2":
 		d := m.getOrCreate(op.dayId, op.date)
@@ -267,21 +253,11 @@ type pushMachine struct {
 	fresh   int
 }
 
-// pmOptions turns on the model variants that currently fail (see the skipped
-// test at the bottom of this file).
-type pmOptions struct {
-	removeViaAnyDayId bool
-}
-
-func newPushMachine(db *sqlx.DB, opts pmOptions) *pushMachine {
+func newPushMachine(db *sqlx.DB) *pushMachine {
 	m := &pushMachine{
-		ctx: context.Background(),
-		db:  db,
-		model: pmModel{
-			days:              map[string]*pmDay{},
-			dayIdDate:         map[string]string{},
-			removeViaAnyDayId: opts.removeViaAnyDayId,
-		},
+		ctx:   context.Background(),
+		db:    db,
+		model: pmModel{days: map[string]*pmDay{}},
 	}
 	for i := 0; i < 2; i++ {
 		m.clients = append(m.clients, &pmClient{
@@ -566,7 +542,7 @@ func pmCases(t *testing.T) int {
 	return pmTestCases
 }
 
-func runPushPullModel(t *testing.T, opts pmOptions) {
+func runPushPullModel(t *testing.T) {
 	// Server logs are noisy over hundreds of cases; set PUSH_PROPERTY_VERBOSE=1
 	// to keep them when debugging a failure.
 	if os.Getenv("PUSH_PROPERTY_VERBOSE") != "1" {
@@ -579,37 +555,11 @@ func runPushPullModel(t *testing.T, opts pmOptions) {
 	hegel.Test(t, func(ht *hegel.T) {
 		db := setUpDb(ht)
 		defer func() { _ = db.Close() }()
-		hegel.RunStateful(ht, newPushMachine(db, opts)) // up to 50 steps (Hegel's default)
+		hegel.RunStateful(ht, newPushMachine(db)) // up to 50 steps (Hegel's default)
 	}, hegel.WithTestCases(pmCases(t)))
 	t.Logf("ran in %s", time.Since(start))
 }
 
 func TestPushPullModel(t *testing.T) {
-	runPushPullModel(t, pmOptions{})
-}
-
-// Known server bug: removePoop looks the day up by the day ID the client sent
-// (db.RemovePoop: WHERE days.external_id = id), but every other mutation finds
-// the day by date. If two clients each create a day for the same date before
-// pulling, the server keeps the first client's day ID; the second client's
-// poops land in that day, but its removePoop (which carries its own day ID)
-// matches no day and is silently ignored, so the poop comes back on the next
-// pull. Sequence found by Hegel (unrelated mutations on another date dropped):
-//
-//	client-1 queues #1: setComment {"id":"day-1","date":"2024-11-03","comment":null}
-//	client-0 queues #1: addPoop {"id":"day-4","date":"2024-11-03","poopId":"poop-5",...}
-//	client-0 queues #2: removePoop {"id":"day-4","poopId":"poop-5"}
-//	client-1 pushes #1; client-0 pushes #1, #2
-//	full pull: day/day-1 still contains poop-5
-func TestPushPullModelRemovePoopWithOtherDayId(t *testing.T) {
-	skipKnownBug(t, "removePoop with another client's day ID for the same date is ignored")
-	runPushPullModel(t, pmOptions{removeViaAnyDayId: true})
-}
-
-// skipKnownBug skips a test that fails because of a known server bug, unless
-// PUSH_PROPERTY_KNOWN_BUGS=1 is set.
-func skipKnownBug(t *testing.T, reason string) {
-	if os.Getenv("PUSH_PROPERTY_KNOWN_BUGS") != "1" {
-		t.Skip("known bug (set PUSH_PROPERTY_KNOWN_BUGS=1 to run): " + reason)
-	}
+	runPushPullModel(t)
 }
