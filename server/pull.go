@@ -117,6 +117,34 @@ type dayResp struct {
 	Comment    *string     `json:"comment"`
 }
 
+// readDbTime returns the moment a stored poop or wake-up time stands for, in
+// its zone loc. wallClock is the wall-clock column (e.g. poops.time) and utc
+// its *_utc column.
+//
+// The UTC column is used when it is set and, read in loc, gives exactly the
+// stored wall clock (to the second). It is the only one of the two that tells
+// the occurrences of a repeated DST hour apart. Otherwise the wall clock is
+// read in loc as before, which picks the first occurrence: either the row
+// predates the UTC column and hasn't been backfilled, or the UTC value is
+// stale, because a build without the dual write (after a rollback) changed the
+// wall clock or zone and left it behind. The backfill only fills NULLs, so it
+// won't repair a stale value; the wall clock is what the user last chose.
+func readDbTime(wallClock string, utc *string, loc *time.Location) (time.Time, error) {
+	// The wall clock's own fields, without resolving them in loc.
+	fields, err := time.Parse(dbTimeLayout, wallClock)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("unexpected db time format %q: %w", wallClock, err)
+	}
+	if utc != nil {
+		if u, err := time.Parse(dbTimeLayout, *utc); err == nil {
+			if local := u.In(loc); local.Format(dbTimeLayout) == fields.Format(dbTimeLayout) {
+				return local, nil
+			}
+		}
+	}
+	return time.ParseInLocation(dbTimeLayout, wallClock, loc)
+}
+
 func dayDbToResp(day dayDb) (dayResp, error) {
 	var wakeUpTime *wakeUpResp
 	if day.WakeUpTime != nil && day.WakeUpTimeTz != nil {
@@ -124,9 +152,9 @@ func dayDbToResp(day dayDb) (dayResp, error) {
 		if err != nil {
 			return dayResp{}, fmt.Errorf("could not load location from db: %w", err)
 		}
-		t, err := time.ParseInLocation("2006-01-02 15:04:05", *day.WakeUpTime, loc)
+		t, err := readDbTime(*day.WakeUpTime, day.WakeUpTimeUtc, loc)
 		if err != nil {
-			return dayResp{}, fmt.Errorf("unexpected db time format \"%s\": %w", *day.WakeUpTime, err)
+			return dayResp{}, err
 		}
 		wakeUpTime = &wakeUpResp{
 			Time: fmt.Sprintf("%s[%s]", t.Format(time.RFC3339), loc.String()),
@@ -138,9 +166,9 @@ func dayDbToResp(day dayDb) (dayResp, error) {
 		if err != nil {
 			return dayResp{}, fmt.Errorf("could not load location from db: %w", err)
 		}
-		poopTime, err := time.ParseInLocation("2006-01-02 15:04:05", poop.Time, poopTimeTz)
+		poopTime, err := readDbTime(poop.Time, poop.TimeUtc, poopTimeTz)
 		if err != nil {
-			return dayResp{}, fmt.Errorf("unexpected db time format \"%s\": %w", poop.Time, err)
+			return dayResp{}, err
 		}
 		poops = append(poops, newPoopResp(poop.ExternalID, poopTime, poopTimeTz, poop.TimeIntoRunMinutes))
 	}
