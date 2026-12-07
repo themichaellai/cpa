@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import type { WriteTransaction } from 'replicache';
 
 import { FrontendDay, mutators } from './replicache';
+import { fakeWriteTransaction } from './testing/fakeWriteTransaction';
+import type { IsoDate } from './time';
 
 const day = (id: string, poopIds: string[]): FrontendDay => ({
   id,
@@ -17,24 +18,13 @@ const day = (id: string, poopIds: string[]): FrontendDay => ({
   comment: null,
 });
 
-/** A fake transaction over a plain map: just get, set and scan by prefix. */
+/** A fake transaction over the given days. */
 const fakeTx = (days: FrontendDay[]) => {
   const store = new Map<string, unknown>(days.map((d) => [`day/${d.id}`, d]));
-  const tx = {
-    get: async (key: string) => store.get(key),
-    set: async (key: string, value: unknown) => {
-      store.set(key, value);
-    },
-    scan: ({ prefix }: { prefix: string }) => ({
-      entries: () => ({
-        toArray: async () =>
-          [...store.entries()].filter(([key]) => key.startsWith(prefix)),
-      }),
-    }),
-  } as unknown as WriteTransaction;
-  const poopIds = (id: string) =>
-    (store.get(`day/${id}`) as FrontendDay).poops.map((p) => p.id);
-  return { tx, poopIds };
+  const tx = fakeWriteTransaction(store);
+  const get = (id: string) => store.get(`day/${id}`) as FrontendDay;
+  const poopIds = (id: string) => get(id).poops.map((p) => p.id);
+  return { tx, poopIds, store: get };
 };
 
 describe('removePoop', () => {
@@ -62,5 +52,41 @@ describe('removePoop', () => {
     const { tx, poopIds } = fakeTx([day('a', ['p1'])]);
     await mutators.removePoop(tx, { id: 'a', poopId: 'nope' });
     expect(poopIds('a')).toEqual(['p1']);
+  });
+});
+
+describe('setPoop', () => {
+  const time = '2024-09-05T10:00:00+08:00[Asia/Taipei]';
+
+  test('updates a poop in the given day', async () => {
+    const { tx, store } = fakeTx([day('a', ['p1'])]);
+    await mutators.setPoop(tx, {
+      id: 'a',
+      date: '2024-09-05' as IsoDate,
+      poopId: 'p1',
+      time,
+      onRun: true,
+    });
+    expect(store('a').poops).toEqual([
+      { id: 'p1', time, run: { timeIntoRunMinutes: 0 } },
+    ]);
+  });
+
+  // Found by replicache.property.test.ts: this client added p1 under its own
+  // day ID "b", then another device's day "a" for the same date reached the
+  // server first. On the next pull the replayed addPoop lands in "a" (it finds
+  // the day by date), so the replayed setPoop must find p1 there too.
+  test("updates a poop that ended up under another client's day", async () => {
+    const { tx, store } = fakeTx([day('a', ['p1'])]);
+    await mutators.setPoop(tx, {
+      id: 'b',
+      date: '2024-09-05' as IsoDate,
+      poopId: 'p1',
+      time,
+      onRun: true,
+    });
+    expect(store('a').poops).toEqual([
+      { id: 'p1', time, run: { timeIntoRunMinutes: 0 } },
+    ]);
   });
 });
