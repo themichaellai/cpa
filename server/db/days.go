@@ -89,6 +89,18 @@ func timeToSqliteTime(t *time.Time) interface{} {
 	return sqlite.DateTime(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), time.Duration(t.Nanosecond()))
 }
 
+// timeToSqliteUtcTime is t's exact moment in UTC, in the same text format as
+// timeToSqliteTime, for the *_utc columns. Those sit next to the wall-clock
+// columns, which keep the time as the user's wall clock (t's own fields), and
+// tell the two occurrences of a repeated DST hour apart.
+func timeToSqliteUtcTime(t *time.Time) interface{} {
+	if t == nil {
+		return sqlite.NULL
+	}
+	utc := t.UTC()
+	return timeToSqliteTime(&utc)
+}
+
 func stringToSqliteString(s *string) interface{} {
 	if s == nil {
 		return sqlite.NULL
@@ -114,6 +126,7 @@ func SetDay(
 	}
 	res, err := Days.UPDATE(
 		Days.WakeUpTime,
+		Days.WakeUpTimeUtc,
 		Days.WakeUpTimeTz,
 		Days.LastModifiedVersion,
 		Days.DinnerSize,
@@ -121,6 +134,7 @@ func SetDay(
 	).
 		SET(
 			timeToSqliteTime(wakeUpTime),
+			timeToSqliteUtcTime(wakeUpTime),
 			sqlite.String(wakeUpTimeTz.String()),
 			sqlite.Int64(lastModifiedVersion),
 			dinnerSize.ToSql(),
@@ -158,12 +172,14 @@ func SetDayV2(
 	}
 	res, err := Days.UPDATE(
 		Days.WakeUpTime,
+		Days.WakeUpTimeUtc,
 		Days.WakeUpTimeTz,
 		Days.LastModifiedVersion,
 		Days.DinnerSize,
 	).
 		SET(
 			timeToSqliteTime(wakeUpTime),
+			timeToSqliteUtcTime(wakeUpTime),
 			sqlite.String(wakeUpTimeTz.String()),
 			sqlite.Int64(lastModifiedVersion),
 			dinnerSize.ToSql(),
@@ -239,11 +255,13 @@ func AddPoop(
 		Poops.ExternalID,
 		Poops.DayID,
 		Poops.Time,
+		Poops.TimeUtc,
 		Poops.TimeTz,
 	).VALUES(
 		sqlite.String(poopExternalId),
 		sqlite.Int32(dayId),
 		timeToSqliteTime(&time),
+		timeToSqliteUtcTime(&time),
 		sqlite.String(timeTz.String()),
 	).RETURNING(Poops.ID).Sql()
 	var newPoopId int32
@@ -333,10 +351,12 @@ func SetPoop(
 	}
 	updatedPoopRes, err := Poops.UPDATE(
 		Poops.Time,
+		Poops.TimeUtc,
 		Poops.TimeTz,
 		Poops.TimeIntoRunMinutes,
 	).SET(
 		timeToSqliteTime(&time),
+		timeToSqliteUtcTime(&time),
 		sqlite.String(timeTz.String()),
 		timeIntoRunMins,
 	).WHERE(

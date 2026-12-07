@@ -22,4 +22,5 @@ type Days struct {
 	SpaceID             int32
 	DeletedAt           *string
 	Comment             *string
+	WakeUpTimeUtc       *string
 }

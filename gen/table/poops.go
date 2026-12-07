@@ -24,6 +24,7 @@ type poopsTable struct {
 	TimeTz             sqlite.ColumnString
 	TimeIntoRunMinutes sqlite.ColumnInteger
 	DeletedAt          sqlite.ColumnString
+	TimeUtc            sqlite.ColumnString
 
 	AllColumns     sqlite.ColumnList
 	MutableColumns sqlite.ColumnList
@@ -71,8 +72,9 @@ func newPoopsTableImpl(schemaName, tableName, alias string) poopsTable {
 		TimeTzColumn             = sqlite.StringColumn("time_tz")
 		TimeIntoRunMinutesColumn = sqlite.IntegerColumn("time_into_run_minutes")
 		DeletedAtColumn          = sqlite.StringColumn("deleted_at")
-		allColumns               = sqlite.ColumnList{IDColumn, ExternalIDColumn, DayIDColumn, TimeColumn, TimeTzColumn, TimeIntoRunMinutesColumn, DeletedAtColumn}
-		mutableColumns           = sqlite.ColumnList{ExternalIDColumn, DayIDColumn, TimeColumn, TimeTzColumn, TimeIntoRunMinutesColumn, DeletedAtColumn}
+		TimeUtcColumn            = sqlite.StringColumn("time_utc")
+		allColumns               = sqlite.ColumnList{IDColumn, ExternalIDColumn, DayIDColumn, TimeColumn, TimeTzColumn, TimeIntoRunMinutesColumn, DeletedAtColumn, TimeUtcColumn}
+		mutableColumns           = sqlite.ColumnList{ExternalIDColumn, DayIDColumn, TimeColumn, TimeTzColumn, TimeIntoRunMinutesColumn, DeletedAtColumn, TimeUtcColumn}
 	)
 
 	return poopsTable{
@@ -86,6 +88,7 @@ func newPoopsTableImpl(schemaName, tableName, alias string) poopsTable {
 		TimeTz:             TimeTzColumn,
 		TimeIntoRunMinutes: TimeIntoRunMinutesColumn,
 		DeletedAt:          DeletedAtColumn,
+		TimeUtc:            TimeUtcColumn,
 
 		AllColumns:     allColumns,
 		MutableColumns: mutableColumns,
