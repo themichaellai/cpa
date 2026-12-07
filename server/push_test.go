@@ -372,42 +372,6 @@ func TestPushSetDayV2AndSetComment(t *testing.T) {
 	assert.Equal(t, int64(2), pullResp.Cookie) // Should be 2 since we have 2 mutations
 }
 
-func pushOne(
-	t *testing.T,
-	db *sqlx.DB,
-	password string,
-	clientGroupId string,
-	clientId string,
-	id int64,
-	name string,
-	args map[string]interface{},
-) {
-	_, err := push(context.Background(), db, password, pushRequest{
-		ClientGroupId: clientGroupId,
-		Mutations: []mutation{
-			{
-				ClientId:  clientId,
-				Id:        id,
-				Name:      name,
-				Args:      jsonEncode(args),
-				Timestamp: 129289,
-			},
-		},
-	})
-	require.Nil(t, err)
-}
-
-func pullAll(t *testing.T, db *sqlx.DB, password string, clientGroupId string) pullResponse {
-	var cookie int64 = 0
-	pullResp, err := pull(context.Background(), db, password, pullRequest{
-		PullVersion:   1,
-		ClientGroupId: clientGroupId,
-		Cookie:        &cookie,
-	})
-	require.Nil(t, err)
-	return pullResp
-}
-
 // Two clients each make up a day ID for the same date before syncing. The
 // server keeps the first one it sees (day A), so client-0's poop is stored
 // under day A even though client-0 sent day B. client-0's removePoop still
