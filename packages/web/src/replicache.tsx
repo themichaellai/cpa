@@ -60,7 +60,34 @@ const findOrGetDayByDate = async (
   return { day, dayId };
 };
 
-const mutators = {
+const hasPoop = (day: FrontendDay | null, poopId: string): boolean =>
+  day != null &&
+  typeof day === 'object' &&
+  day.poops.some((p) => p.id === poopId);
+
+// Find the day holding a poop: the day at the given ID, or else whichever day
+// has it. The server keeps one day per date, so a poop added under this
+// client's day ID can end up under another client's day for the same date.
+const findDayWithPoop = async (
+  tx: WriteTransaction,
+  id: string,
+  poopId: string,
+): Promise<FrontendDay | null> => {
+  const day = (await tx.get(`day/${id}`)) as FrontendDay | null;
+  if (hasPoop(day, poopId)) {
+    return day;
+  }
+  const entries = await tx.scan({ prefix: 'day/' }).entries().toArray();
+  for (const [_, value] of entries) {
+    const existingDay = value as unknown as FrontendDay;
+    if (hasPoop(existingDay, poopId)) {
+      return existingDay;
+    }
+  }
+  return null;
+};
+
+export const mutators = {
   async setDayV2(
     tx: WriteTransaction,
     {
@@ -220,21 +247,13 @@ const mutators = {
     tx: WriteTransaction,
     { id, poopId }: { id: string; poopId: string },
   ) {
-    const day = (await tx.get(`day/${id}`)) as FrontendDay | null;
+    const day = await findDayWithPoop(tx, id, poopId);
     if (day == null) {
       return;
     }
-    if (typeof day !== 'object') {
-      return;
-    }
-    const poopIdx = day.poops.findIndex((p) => p.id === poopId);
-    if (poopIdx === -1) {
-      return;
-    }
-    const newPoops = [...day.poops];
-    newPoops.splice(poopIdx, 1);
+    const newPoops = day.poops.filter((p) => p.id !== poopId);
     const newDay = {
-      id,
+      id: day.id,
       date: day.date,
       coffee: day.coffee,
       dinner: day.dinner,
@@ -242,7 +261,7 @@ const mutators = {
       poops: newPoops,
       comment: day.comment,
     } as const satisfies FrontendDay;
-    await tx.set(`day/${id}`, newDay as unknown as ReadonlyJSONObject);
+    await tx.set(`day/${day.id}`, newDay as unknown as ReadonlyJSONObject);
   },
 };
 
