@@ -15,7 +15,8 @@ export type IsoDate = string & { __type: 'isoDate' };
 /**
  * RFC3339 date-time with seconds followed by the IANA zone in brackets, e.g.
  * `2026-10-31T21:18:55-04:00[America/New_York]` or `...Z[UTC]`. The server
- * stores the wall-clock fields plus the zone name and ignores the offset.
+ * stores the wall-clock fields plus the zone name, and returns those; it also
+ * stores the exact moment (using the offset) in UTC, but doesn't read it yet.
  */
 export type IsoDateTime = string & { __type: 'isoDateTime' };
 
