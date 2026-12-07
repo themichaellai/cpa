@@ -29,7 +29,6 @@ import (
 	"time"
 
 	"github.com/jmoiron/sqlx"
-	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/require"
 	"hegel.dev/go/hegel"
 )
@@ -38,7 +37,6 @@ const (
 	pmPassword      = "property-test"
 	pmClientGroupId = "cg-property-test"
 	pmTestCases     = 200
-	pmSteps         = 50
 )
 
 var (
@@ -96,8 +94,7 @@ func (op pmOp) args() json.RawMessage {
 }
 
 func (op pmOp) String() string {
-	bs, _ := json.Marshal(json.RawMessage(op.args()))
-	return fmt.Sprintf("%s %s", op.name, bs)
+	return op.name + " " + string(op.args())
 }
 
 type pmPoop struct {
@@ -207,7 +204,7 @@ func normalizeDayResp(d dayResp) dayResp {
 
 type pmClient struct {
 	id      string
-	nextId  int64 // last mutation ID handed out
+	lastId  int64 // last mutation ID handed out
 	lmid    int64 // number of this client's mutations the server has applied
 	pending []pmPending
 	sent    []mutation
@@ -253,7 +250,8 @@ type pushMachine struct {
 	cookie  int64 // last cookie seen from the server
 	fresh   int
 	// Whether to generate wall-clock times that fall in the repeated hour of
-	// a DST fall-back (e.g. 01:30-05:00 on 2024-11-03 in New York).
+	// a DST fall-back (e.g. the second 01:30, 01:30-05:00, on 2024-11-03 in
+	// New York).
 	ambiguousTimes bool
 }
 
@@ -336,13 +334,13 @@ func (m *pushMachine) dayIdFor(c *pmClient, date string) string {
 }
 
 func (m *pushMachine) enqueue(tc hegel.TestCase, c *pmClient, op pmOp) {
-	c.nextId++
+	c.lastId++
 	c.pending = append(c.pending, pmPending{
-		m:  mutation{ClientId: c.id, Id: c.nextId, Name: op.name, Args: op.args()},
+		m:  mutation{ClientId: c.id, Id: c.lastId, Name: op.name, Args: op.args()},
 		op: op,
 	})
 	c.applyToView(op)
-	tc.Note(fmt.Sprintf("%s queues #%d: %s", c.id, c.nextId, op))
+	tc.Note(fmt.Sprintf("%s queues #%d: %s", c.id, c.lastId, op))
 }
 
 func (m *pushMachine) drawViewPoop(tc hegel.TestCase, c *pmClient) (poopId, date string) {
@@ -385,11 +383,14 @@ func (m *pushMachine) RuleRemovePoop(tc hegel.TestCase) {
 func (m *pushMachine) RuleSetDayV2(tc hegel.TestCase) {
 	c := m.drawClient(tc)
 	date := hegel.Draw(tc, hegel.SampledFrom(pmDates))
-	op := pmOp{name: "setDayV2", dayId: m.dayIdFor(c, date), date: date}
+	// Draw the time first: drawTime can reject the step, and dayIdFor uses
+	// up a fresh ID.
+	op := pmOp{name: "setDayV2", date: date}
 	if hegel.Draw(tc, hegel.Booleans()) {
 		t, rendered := m.drawTime(tc, date)
 		op.wakeUp, op.wakeUpRendered = &t, &rendered
 	}
+	op.dayId = m.dayIdFor(c, date)
 	op.hasDinner = hegel.Draw(tc, hegel.Booleans())
 	if op.hasDinner {
 		op.dinnerSize = hegel.Draw(tc, hegel.Optional(hegel.SampledFrom([]string{"regular", "big"})))
@@ -469,10 +470,10 @@ func (m *pushMachine) RulePull(tc hegel.TestCase) {
 	// Replicache rebases the client's pending mutations onto the pulled state.
 	c.viewDayIds = map[string]string{}
 	c.viewPoops = map[string]string{}
-	for date, d := range m.model.days {
-		c.viewDayIds[date] = d.id
-		for id := range d.poops {
-			c.viewPoops[id] = date
+	for _, d := range c.pulledDays {
+		c.viewDayIds[d.Date] = d.Id
+		for _, p := range d.Poops {
+			c.viewPoops[p.Id] = d.Date
 		}
 	}
 	for _, p := range c.pending {
@@ -519,13 +520,6 @@ func (m *pushMachine) checkState(tc hegel.TestCase, what string, days map[string
 	require.Equal(tc, expectedLmids, lmids, "%s: lastMutationIDChanges", what)
 }
 
-func setUpQuietDb(t *testing.T) *sqlx.DB {
-	goose.SetLogger(goose.NopLogger())
-	db := setUpDb(t)
-	db.SetMaxOpenConns(1) // every connection to ":memory:" is a separate database
-	return db
-}
-
 // pmCases is the number of Hegel test cases; PUSH_PROPERTY_CASES overrides it
 // for a longer local run.
 func pmCases(t *testing.T) int {
@@ -538,15 +532,19 @@ func pmCases(t *testing.T) int {
 }
 
 func runPushPullModel(t *testing.T, opts pmOptions) {
-	prevOut := log.Out
-	log.SetOutput(io.Discard)
-	t.Cleanup(func() { log.SetOutput(prevOut) })
+	// Server logs are noisy over hundreds of cases; set PUSH_PROPERTY_VERBOSE=1
+	// to keep them when debugging a failure.
+	if os.Getenv("PUSH_PROPERTY_VERBOSE") != "1" {
+		prevOut := log.Out
+		log.SetOutput(io.Discard)
+		t.Cleanup(func() { log.SetOutput(prevOut) })
+	}
 
 	start := time.Now()
 	hegel.Test(t, func(ht *hegel.T) {
-		db := setUpQuietDb(ht.T)
+		db := setUpDb(ht.T)
 		defer db.Close()
-		hegel.RunStateful(ht, newPushMachine(db, opts), hegel.WithStatefulStepCount(pmSteps))
+		hegel.RunStateful(ht, newPushMachine(db, opts)) // up to 50 steps (Hegel's default)
 	}, hegel.WithTestCases(pmCases(t)))
 	t.Logf("ran in %s", time.Since(start))
 }

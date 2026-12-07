@@ -377,6 +377,9 @@ func setUpDb(t *testing.T) *sqlx.DB {
 	if err != nil {
 		panic(fmt.Errorf("error opening sqlite db: %w", err))
 	}
+	// Every connection to ":memory:" is a separate database, so keep to one
+	// from before the migrations run.
+	db.SetMaxOpenConns(1)
 	require.Nil(t, goose.SetDialect("sqlite3"))
 	if err := goose.Up(db.DB, "../migrations"); err != nil {
 		panic(fmt.Errorf("error migrating: %w", err))
