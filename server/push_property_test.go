@@ -1,42 +1,21 @@
 package main
 
-// A randomized test of push and pull, written with Hegel, a property-based
-// testing library (https://hegel.dev).
+// A property-based test of push and pull, using Hegel (https://hegel.dev).
+// Hegel runs random sequences of the Rule* methods on pushMachine and, when a
+// check fails, shrinks the sequence to the shortest one that still fails.
 //
-// Instead of hand-written scenarios, Hegel generates random sequences of
-// actions and checks that some rules ("properties") hold after each one. When a
-// rule breaks, it shrinks the sequence to the shortest one that still fails and
-// prints it step by step.
+// Two simulated Replicache clients queue the mutations the web client sends,
+// push them to the real push() (sometimes re-sending applied ones, like a
+// retry), and pull from the real pull(). A "model", a plain map of date to
+// day, applies the same mutations. After every push and pull:
 //
-// The actions are the methods named Rule* on pushMachine below:
+//   - full and incremental pulls return exactly the model's days,
+//   - each client's lastMutationID equals its pushed mutation count,
+//   - the cookie never goes down, and goes up when something changed.
 //
-//   - Two simulated Replicache clients queue the mutations the web client
-//     sends (addPoop, setPoop, removePoop, setDayV2, setComment; see
-//     packages/web/src/replicache.tsx). Like real clients, they number their
-//     mutations 1, 2, 3, ... and only edit days and poops they can see.
-//   - Push sends some of one client's queued mutations to the real push()
-//     function, sometimes re-sending ones already applied, as Replicache does
-//     when it retries.
-//   - Pull fetches the changes since the client's last pull from the real
-//     pull() function.
-//
-// Alongside the real server, the test keeps a "model": a plain map of date to
-// day, which applies each pushed mutation in the most obvious way. After every
-// push and pull, the server must agree with the model:
-//
-//   - A full pull (as from a new device) returns exactly the model's days.
-//   - An incremental pull, applied to the client's previous copy, does too.
-//   - Each client's lastMutationID equals the number of its mutations pushed.
-//   - The cookie (the server's version number) never goes down, and goes up
-//     whenever a push changes something.
-//
-// Nothing in the server is mocked: push() and pull() run against a real
-// in-memory SQLite database, created fresh for each test case by the real
-// migrations. Only the HTTP layer is skipped. The password hash is cached
-// (see main_test.go) so each test case runs quickly.
-//
-// The "pm" prefix on helper names stands for "push model"; it keeps them
-// apart from the server's own types in this package.
+// Nothing is mocked: the server runs on a fresh in-memory SQLite database
+// per test case. Only the HTTP layer is skipped. The "pm" prefix means
+// "push model".
 
 import (
 	"context"
