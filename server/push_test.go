@@ -372,6 +372,149 @@ func TestPushSetDayV2AndSetComment(t *testing.T) {
 	assert.Equal(t, int64(2), pullResp.Cookie) // Should be 2 since we have 2 mutations
 }
 
+func pushOne(
+	t *testing.T,
+	db *sqlx.DB,
+	password string,
+	clientGroupId string,
+	clientId string,
+	id int64,
+	name string,
+	args map[string]interface{},
+) {
+	_, err := push(context.Background(), db, password, pushRequest{
+		ClientGroupId: clientGroupId,
+		Mutations: []mutation{
+			{
+				ClientId:  clientId,
+				Id:        id,
+				Name:      name,
+				Args:      jsonEncode(args),
+				Timestamp: 129289,
+			},
+		},
+	})
+	require.Nil(t, err)
+}
+
+func pullAll(t *testing.T, db *sqlx.DB, password string, clientGroupId string) pullResponse {
+	var cookie int64 = 0
+	pullResp, err := pull(context.Background(), db, password, pullRequest{
+		PullVersion:   1,
+		ClientGroupId: clientGroupId,
+		Cookie:        &cookie,
+	})
+	require.Nil(t, err)
+	return pullResp
+}
+
+// Two clients each make up a day ID for the same date before syncing. The
+// server keeps the first one it sees (day A), so client-0's poop is stored
+// under day A even though client-0 sent day B. client-0's removePoop still
+// carries day B; it must remove the poop anyway.
+func TestPushRemovePoopWithOtherClientsDayId(t *testing.T) {
+	db := setUpDb(t)
+	db.SetMaxOpenConns(1) // every connection to ":memory:" is a separate database
+	clientGroupId := "3387a3ad-8cc4-46d2-b191-b9caca7ae2d4"
+	client0 := "client0-967e-43ff-8900-ae1812ad8ee0"
+	client1 := "client1-967e-43ff-8900-ae1812ad8ee0"
+	dayA := "aaaaaaaa-aeb7-4c7f-bdce-81fb7bbf5737"
+	dayB := "bbbbbbbb-aeb7-4c7f-bdce-81fb7bbf5737"
+	date := "2024-09-05"
+	poopId := "f25411c9-bb88-4e03-9a00-2b4410f93e0f"
+
+	pushOne(t, db, "test", clientGroupId, client1, 1, "setComment", map[string]interface{}{
+		"id":      dayA,
+		"date":    date,
+		"comment": nil,
+	})
+	pushOne(t, db, "test", clientGroupId, client0, 1, "addPoop", map[string]interface{}{
+		"id":     dayB,
+		"date":   date,
+		"poopId": poopId,
+		"time":   "2024-09-05T09:49:41.952+08:00[Asia/Taipei]",
+	})
+
+	// Sanity check: the poop was stored under day A.
+	pullResp := pullAll(t, db, "test", clientGroupId)
+	require.Len(t, pullResp.Patch, 1)
+	day := pullResp.Patch[0].(patchOperationPut).Value.(dayResp)
+	require.Equal(t, dayA, day.Id)
+	require.Len(t, day.Poops, 1)
+
+	pushOne(t, db, "test", clientGroupId, client0, 2, "removePoop", map[string]interface{}{
+		"id":     dayB,
+		"poopId": poopId,
+	})
+
+	pullResp = pullAll(t, db, "test", clientGroupId)
+	assert.Equal(t, map[string]int32{client0: 2, client1: 1}, pullResp.LastMutationIdChanges)
+	require.Len(t, pullResp.Patch, 1)
+	put := pullResp.Patch[0].(patchOperationPut)
+	assert.Equal(t, "day/"+dayA, put.Key)
+	assert.Equal(t, []poopResp{}, put.Value.(dayResp).Poops)
+}
+
+// A removePoop for a poop in another user's space must not delete it, even
+// when the poop ID is right.
+func TestPushRemovePoopInOtherSpace(t *testing.T) {
+	db := setUpDb(t)
+	db.SetMaxOpenConns(1) // every connection to ":memory:" is a separate database
+	ownerGroupId := "owner-group-46d2-b191-b9caca7ae2d4"
+	otherGroupId := "other-group-46d2-b191-b9caca7ae2d4"
+	dayId := "80491861-aeb7-4c7f-bdce-81fb7bbf5737"
+	poopId := "f25411c9-bb88-4e03-9a00-2b4410f93e0f"
+
+	pushOne(t, db, "owner", ownerGroupId, "owner-client", 1, "addPoop", map[string]interface{}{
+		"id":     dayId,
+		"date":   "2024-09-05",
+		"poopId": poopId,
+		"time":   "2024-09-05T09:49:41.952+08:00[Asia/Taipei]",
+	})
+	// Another user, with the same day and poop IDs.
+	pushOne(t, db, "other", otherGroupId, "other-client", 1, "removePoop", map[string]interface{}{
+		"id":     dayId,
+		"poopId": poopId,
+	})
+
+	pullResp := pullAll(t, db, "owner", ownerGroupId)
+	require.Len(t, pullResp.Patch, 1)
+	put := pullResp.Patch[0].(patchOperationPut)
+	assert.Equal(t, "day/"+dayId, put.Key)
+	assert.Equal(t, []poopResp{{
+		Id:   poopId,
+		Time: "2024-09-05T09:49:41+08:00[Asia/Taipei]",
+	}}, put.Value.(dayResp).Poops)
+	assert.Equal(t, int64(1), pullResp.Cookie)
+}
+
+// Removing a poop twice (e.g. from two clients) is a no-op the second time.
+func TestPushRemovePoopTwice(t *testing.T) {
+	db := setUpDb(t)
+	db.SetMaxOpenConns(1) // every connection to ":memory:" is a separate database
+	clientGroupId := "3387a3ad-8cc4-46d2-b191-b9caca7ae2d4"
+	dayId := "80491861-aeb7-4c7f-bdce-81fb7bbf5737"
+	poopId := "f25411c9-bb88-4e03-9a00-2b4410f93e0f"
+
+	pushOne(t, db, "test", clientGroupId, "client0", 1, "addPoop", map[string]interface{}{
+		"id":     dayId,
+		"date":   "2024-09-05",
+		"poopId": poopId,
+		"time":   "2024-09-05T09:49:41.952+08:00[Asia/Taipei]",
+	})
+	for i := int64(2); i <= 3; i++ {
+		pushOne(t, db, "test", clientGroupId, "client0", i, "removePoop", map[string]interface{}{
+			"id":     dayId,
+			"poopId": poopId,
+		})
+	}
+
+	pullResp := pullAll(t, db, "test", clientGroupId)
+	assert.Equal(t, map[string]int32{"client0": 3}, pullResp.LastMutationIdChanges)
+	require.Len(t, pullResp.Patch, 1)
+	assert.Equal(t, []poopResp{}, pullResp.Patch[0].(patchOperationPut).Value.(dayResp).Poops)
+}
+
 func setUpDb(t testing.TB) *sqlx.DB {
 	db, err := sqlx.Open("sqlite3", ":memory:")
 	if err != nil {

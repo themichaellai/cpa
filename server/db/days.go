@@ -363,53 +363,56 @@ func SetPoop(
 	return nil
 }
 
+// RemovePoop soft-deletes the poop with the given external ID, if it belongs
+// to a day in this space and isn't already deleted, and bumps that day's
+// version. The poop is found by its own (globally unique) external ID rather
+// than by the day ID the client sent: two clients can each make up a day ID
+// for the same date, and the server keeps only the first, so the client's day
+// ID may not be the one the poop is stored under.
 func RemovePoop(
 	ctx context.Context,
 	log *logrus.Logger,
 	tx *sqlx.Tx,
 	spaceId int64,
 	dayNewVersion int64,
-	dayExternalId string,
 	poopExternalId string,
 ) error {
-	existingDayQuery, existingDayArgs := sqlite.SELECT(Days.ID.AS("id")).
-		FROM(Days).
+	existingPoopQuery, existingPoopArgs := sqlite.SELECT(
+		Poops.ID.AS("id"),
+		Poops.DayID.AS("day_id"),
+	).
+		FROM(Poops.INNER_JOIN(Days, Poops.DayID.EQ(Days.ID))).
 		WHERE(
-			Days.ExternalID.EQ(sqlite.String(dayExternalId)).
-				AND(Days.SpaceID.EQ(sqlite.Int64(spaceId))),
+			Poops.ExternalID.EQ(sqlite.String(poopExternalId)).
+				AND(Days.SpaceID.EQ(sqlite.Int64(spaceId))).
+				AND(Poops.DeletedAt.IS_NULL()),
 		).Sql()
-	var existingDayId int64
-	if err := tx.GetContext(ctx, &existingDayId, existingDayQuery, existingDayArgs...); err != nil {
+	var existingPoop struct {
+		Id    int64 `db:"id"`
+		DayId int64 `db:"day_id"`
+	}
+	if err := tx.GetContext(ctx, &existingPoop, existingPoopQuery, existingPoopArgs...); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			// Day doesn't exist -- ignore
+			// Poop doesn't exist in this space, or is already deleted -- ignore
+			log.WithFields(logrus.Fields{
+				"space_id":         spaceId,
+				"poop_external_id": poopExternalId,
+			}).Warn("no poop to remove")
 			return nil
 		}
-		return fmt.Errorf("could not query day: %w", err)
+		return fmt.Errorf("could not query poop: %w", err)
 	}
 	deletedAt := time.Now()
-	deleteRes, err := Poops.UPDATE(
+	if _, err := Poops.UPDATE(
 		Poops.DeletedAt,
 	).SET(timeToSqliteTime(&deletedAt)).
 		WHERE(
-			Poops.ExternalID.EQ(sqlite.String(poopExternalId)).AND(
-				Poops.DayID.EQ(sqlite.Int64(existingDayId)),
-			),
-		).ExecContext(ctx, tx)
-	if err != nil {
+			Poops.ID.EQ(sqlite.Int64(existingPoop.Id)),
+		).ExecContext(ctx, tx); err != nil {
 		return fmt.Errorf("could not delete poop: %w", err)
 	}
-	rowsChanged, err := deleteRes.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("could not check rows changed: %w", err)
-	}
-	if rowsChanged == 0 {
-		log.WithFields(logrus.Fields{
-			"day_id":           existingDayId,
-			"poop_external_id": poopExternalId,
-		}).Warn("no rows changed when deleting poop")
-	}
 
-	if err := updateDayVersion(ctx, log, tx, existingDayId, dayNewVersion); err != nil {
+	if err := updateDayVersion(ctx, log, tx, existingPoop.DayId, dayNewVersion); err != nil {
 		return err
 	}
 	return nil
