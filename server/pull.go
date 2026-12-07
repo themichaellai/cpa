@@ -9,7 +9,7 @@ import (
 	"github.com/jmoiron/sqlx"
 	"github.com/sirupsen/logrus"
 	"github.com/themichaellai/cpa/gen/model"
-	. "github.com/themichaellai/cpa/gen/table"
+	"github.com/themichaellai/cpa/gen/table"
 )
 
 type pullRequest struct {
@@ -61,14 +61,14 @@ func getDays(
 	spaceId int64,
 	previousVersion int64,
 ) ([]dayDb, error) {
-	stmt := sqlite.SELECT(Days.AllColumns, Poops.AllColumns).FROM(
-		Days.LEFT_JOIN(
-			Poops,
-			Poops.DayID.EQ(Days.ID).AND(Poops.DeletedAt.IS_NULL()),
+	stmt := sqlite.SELECT(table.Days.AllColumns, table.Poops.AllColumns).FROM(
+		table.Days.LEFT_JOIN(
+			table.Poops,
+			table.Poops.DayID.EQ(table.Days.ID).AND(table.Poops.DeletedAt.IS_NULL()),
 		)).
-		WHERE(Days.DeletedAt.IS_NULL().
-			AND(Days.SpaceID.EQ(sqlite.Int64(spaceId))).
-			AND(Days.LastModifiedVersion.GT(sqlite.Int64(previousVersion))),
+		WHERE(table.Days.DeletedAt.IS_NULL().
+			AND(table.Days.SpaceID.EQ(sqlite.Int64(spaceId))).
+			AND(table.Days.LastModifiedVersion.GT(sqlite.Int64(previousVersion))),
 		)
 	var days []dayDb
 	if err := stmt.QueryContext(ctx, tx, &days); err != nil {
@@ -163,9 +163,9 @@ func getUpdatedClients(
 	clientGroupId int64,
 	previousVersion int64,
 ) ([]model.ReplicacheClients, error) {
-	stmt := sqlite.SELECT(ReplicacheClients.AllColumns).FROM(ReplicacheClients).
-		WHERE(ReplicacheClients.ReplicacheClientGroupID.EQ(sqlite.Int64(clientGroupId)).
-			AND(ReplicacheClients.LastModifiedVersion.GT(sqlite.Int64(previousVersion))),
+	stmt := sqlite.SELECT(table.ReplicacheClients.AllColumns).FROM(table.ReplicacheClients).
+		WHERE(table.ReplicacheClients.ReplicacheClientGroupID.EQ(sqlite.Int64(clientGroupId)).
+			AND(table.ReplicacheClients.LastModifiedVersion.GT(sqlite.Int64(previousVersion))),
 		)
 	var clients []model.ReplicacheClients
 	if err := stmt.QueryContext(context, tx, &clients); err != nil {

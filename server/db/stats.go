@@ -6,7 +6,7 @@ import (
 
 	"github.com/go-jet/jet/v2/sqlite"
 	"github.com/jmoiron/sqlx"
-	. "github.com/themichaellai/cpa/gen/table"
+	"github.com/themichaellai/cpa/gen/table"
 )
 
 type UsageStats struct {
@@ -32,37 +32,37 @@ func GetGlobalUsageStats(
 			sqlite.COUNT(
 				sqlite.DISTINCT(
 					sqlite.CASE().
-						WHEN(Days.Date.GT_EQ(sqlite.String(today))).
-						THEN(Days.SpaceID).
+						WHEN(table.Days.Date.GT_EQ(sqlite.String(today))).
+						THEN(table.Days.SpaceID).
 						ELSE(sqlite.NULL),
 				),
 			).AS("daily_usage"),
 			sqlite.COUNT(
 				sqlite.DISTINCT(
 					sqlite.CASE().
-						WHEN(Days.Date.GT_EQ(sqlite.String(weekAgo))).
-						THEN(Days.SpaceID).
+						WHEN(table.Days.Date.GT_EQ(sqlite.String(weekAgo))).
+						THEN(table.Days.SpaceID).
 						ELSE(sqlite.NULL),
 				),
 			).AS("weekly_usage"),
 			sqlite.COUNT(
 				sqlite.DISTINCT(
 					sqlite.CASE().
-						WHEN(Days.Date.GT_EQ(sqlite.String(monthAgo))).
-						THEN(Days.SpaceID).
+						WHEN(table.Days.Date.GT_EQ(sqlite.String(monthAgo))).
+						THEN(table.Days.SpaceID).
 						ELSE(sqlite.NULL),
 				),
 			).AS("monthly_usage"),
 		).
-		FROM(Days.LEFT_JOIN(Poops, Poops.DayID.EQ(Days.ID).AND(Poops.DeletedAt.IS_NULL()))).
+		FROM(table.Days.LEFT_JOIN(table.Poops, table.Poops.DayID.EQ(table.Days.ID).AND(table.Poops.DeletedAt.IS_NULL()))).
 		WHERE(
-			Days.DeletedAt.IS_NULL().
-				AND(Days.Date.GT_EQ(sqlite.String(monthAgo))).
+			table.Days.DeletedAt.IS_NULL().
+				AND(table.Days.Date.GT_EQ(sqlite.String(monthAgo))).
 				AND(
-					Days.WakeUpTime.IS_NOT_NULL().
-						OR(Days.DinnerSize.IS_NOT_NULL()).
-						OR(Days.Comment.IS_NOT_NULL()).
-						OR(Poops.ID.IS_NOT_NULL()),
+					table.Days.WakeUpTime.IS_NOT_NULL().
+						OR(table.Days.DinnerSize.IS_NOT_NULL()).
+						OR(table.Days.Comment.IS_NOT_NULL()).
+						OR(table.Poops.ID.IS_NOT_NULL()),
 				),
 		).
 		Sql()
