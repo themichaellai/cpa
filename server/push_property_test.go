@@ -1,24 +1,42 @@
 package main
 
-// Model-based (stateful) property test for Replicache push/pull.
+// A randomized test of push and pull, written with Hegel, a property-based
+// testing library (https://hegel.dev).
 //
-// Hegel drives a state machine whose rules are the mutations the web client
-// actually sends (see packages/web/src/replicache.tsx), plus Push and Pull.
-// Two Replicache clients share one client group. Each client queues
-// mutations locally with incrementing mutation IDs (as Replicache does) and
-// only references days/poops it can see: what the server had at its last pull
-// plus its own pending mutations. Push sends a prefix of one client's pending
-// queue (optionally re-sending already-applied mutations, as Replicache does on
-// retry); a plain in-memory model applies the same mutations.
+// Instead of hand-written scenarios, Hegel generates random sequences of
+// actions and checks that some rules ("properties") hold after each one. When a
+// rule breaks, it shrinks the sequence to the shortest one that still fails and
+// prints it step by step.
 //
-// After every push a from-scratch pull must equal the model, every client's
-// lastMutationID must equal the number of its applied mutations, and the cookie
-// must never decrease (and must increase when something was applied). Pull
-// makes a client pull incrementally from its previous cookie, applies the patch
-// to its previous pull result and checks that against the model too.
+// The actions are the methods named Rule* on pushMachine below:
 //
-// The argon2 password hash is cached across tests (see main_test.go), so each
-// push/pull costs only the database work.
+//   - Two simulated Replicache clients queue the mutations the web client
+//     sends (addPoop, setPoop, removePoop, setDayV2, setComment; see
+//     packages/web/src/replicache.tsx). Like real clients, they number their
+//     mutations 1, 2, 3, ... and only edit days and poops they can see.
+//   - Push sends some of one client's queued mutations to the real push()
+//     function, sometimes re-sending ones already applied, as Replicache does
+//     when it retries.
+//   - Pull fetches the changes since the client's last pull from the real
+//     pull() function.
+//
+// Alongside the real server, the test keeps a "model": a plain map of date to
+// day, which applies each pushed mutation in the most obvious way. After every
+// push and pull, the server must agree with the model:
+//
+//   - A full pull (as from a new device) returns exactly the model's days.
+//   - An incremental pull, applied to the client's previous copy, does too.
+//   - Each client's lastMutationID equals the number of its mutations pushed.
+//   - The cookie (the server's version number) never goes down, and goes up
+//     whenever a push changes something.
+//
+// Nothing in the server is mocked: push() and pull() run against a real
+// in-memory SQLite database, created fresh for each test case by the real
+// migrations. Only the HTTP layer is skipped. The password hash is cached
+// (see main_test.go) so each test case runs quickly.
+//
+// The "pm" prefix on helper names stands for "push model"; it keeps them
+// apart from the server's own types in this package.
 
 import (
 	"context"
