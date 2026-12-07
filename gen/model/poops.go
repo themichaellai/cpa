@@ -15,4 +15,5 @@ type Poops struct {
 	TimeTz             string
 	TimeIntoRunMinutes *int32
 	DeletedAt          *string
+	TimeUtc            *string
 }

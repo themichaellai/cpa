@@ -31,6 +31,7 @@ type daysTable struct {
 	SpaceID             sqlite.ColumnInteger
 	DeletedAt           sqlite.ColumnString
 	Comment             sqlite.ColumnString
+	WakeUpTimeUtc       sqlite.ColumnString
 
 	AllColumns     sqlite.ColumnList
 	MutableColumns sqlite.ColumnList
@@ -85,8 +86,9 @@ func newDaysTableImpl(schemaName, tableName, alias string) daysTable {
 		SpaceIDColumn             = sqlite.IntegerColumn("space_id")
 		DeletedAtColumn           = sqlite.StringColumn("deleted_at")
 		CommentColumn             = sqlite.StringColumn("comment")
-		allColumns                = sqlite.ColumnList{IDColumn, ExternalIDColumn, DateColumn, CoffeeTimeColumn, CoffeeTimeTzColumn, DinnerTimeColumn, DinnerTimeTzColumn, DinnerSizeColumn, WakeUpTimeColumn, WakeUpTimeTzColumn, LastModifiedVersionColumn, SpaceIDColumn, DeletedAtColumn, CommentColumn}
-		mutableColumns            = sqlite.ColumnList{ExternalIDColumn, DateColumn, CoffeeTimeColumn, CoffeeTimeTzColumn, DinnerTimeColumn, DinnerTimeTzColumn, DinnerSizeColumn, WakeUpTimeColumn, WakeUpTimeTzColumn, LastModifiedVersionColumn, SpaceIDColumn, DeletedAtColumn, CommentColumn}
+		WakeUpTimeUtcColumn       = sqlite.StringColumn("wake_up_time_utc")
+		allColumns                = sqlite.ColumnList{IDColumn, ExternalIDColumn, DateColumn, CoffeeTimeColumn, CoffeeTimeTzColumn, DinnerTimeColumn, DinnerTimeTzColumn, DinnerSizeColumn, WakeUpTimeColumn, WakeUpTimeTzColumn, LastModifiedVersionColumn, SpaceIDColumn, DeletedAtColumn, CommentColumn, WakeUpTimeUtcColumn}
+		mutableColumns            = sqlite.ColumnList{ExternalIDColumn, DateColumn, CoffeeTimeColumn, CoffeeTimeTzColumn, DinnerTimeColumn, DinnerTimeTzColumn, DinnerSizeColumn, WakeUpTimeColumn, WakeUpTimeTzColumn, LastModifiedVersionColumn, SpaceIDColumn, DeletedAtColumn, CommentColumn, WakeUpTimeUtcColumn}
 	)
 
 	return daysTable{
@@ -107,6 +109,7 @@ func newDaysTableImpl(schemaName, tableName, alias string) daysTable {
 		SpaceID:             SpaceIDColumn,
 		DeletedAt:           DeletedAtColumn,
 		Comment:             CommentColumn,
+		WakeUpTimeUtc:       WakeUpTimeUtcColumn,
 
 		AllColumns:     allColumns,
 		MutableColumns: mutableColumns,

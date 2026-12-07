@@ -15,7 +15,9 @@ export type IsoDate = string & { __type: 'isoDate' };
 /**
  * RFC3339 date-time with seconds followed by the IANA zone in brackets, e.g.
  * `2026-10-31T21:18:55-04:00[America/New_York]` or `...Z[UTC]`. The server
- * stores the wall-clock fields plus the zone name and ignores the offset.
+ * stores the exact moment (using the offset) as well as the wall-clock fields
+ * and zone name, and returns the moment in that zone, so a time comes back
+ * with the offset it was sent with, even in the repeated hour when DST ends.
  */
 export type IsoDateTime = string & { __type: 'isoDateTime' };
 
@@ -131,9 +133,11 @@ const isKnownZone = (zone: string): boolean => {
 
 /**
  * Parses an IsoDateTime and returns a Date in the device zone with the
- * string's WALL-CLOCK fields; the offset is deliberately ignored, as on the
- * server (equivalent to js-joda's withZoneSameLocal(ZoneId.SYSTEM)). So
- * `10:00-03:00[America/Asuncion]` is 10:00 local on any device.
+ * string's WALL-CLOCK fields; the offset is deliberately ignored, so the app
+ * shows the wall clock the user chose wherever the device is (equivalent to
+ * js-joda's withZoneSameLocal(ZoneId.SYSTEM)). So
+ * `10:00-03:00[America/Asuncion]` is 10:00 local on any device. The offset
+ * is kept in the string, and the server stores it, for comparing moments.
  * Left on malformed input, out-of-range fields or an unknown zone.
  */
 export const parseDateTime = (isoDateTime: string): Either<Error, Date> => {

@@ -12,14 +12,20 @@ package main
 //   - full and incremental pulls return exactly the model's days,
 //   - each client's lastMutationID equals its pushed mutation count,
 //   - the cookie never goes down, and goes up when something changed.
+//   - after a push, the stored poops.time_utc and days.wake_up_time_utc are
+//     the moments the clients sent.
 //
 // Nothing is mocked: the server runs on a fresh in-memory SQLite database
 // per test case. Only the HTTP layer is skipped. The "pm" prefix means
 // "push model".
 //
+// Times are drawn in the small hours of DST transition days too, including
+// both occurrences of a repeated hour, and pull must return each one with the
+// offset the client sent.
+//
 // Running it: PUSH_PROPERTY_CASES=N runs more cases (default 200; go test
 // -short runs 10), PUSH_PROPERTY_VERBOSE=1 keeps server logs, and
-// PUSH_PROPERTY_KNOWN_BUGS=1 runs the skipped known-bug tests. Hegel saves
+// PUSH_PROPERTY_KNOWN_BUGS=1 runs the skipped known-bug test. Hegel saves
 // failing cases in .hegel/ and replays them first on the next run.
 
 import (
@@ -60,11 +66,13 @@ type pmOp struct {
 	// addPoop / setPoop
 	time         string // as the client sends it
 	timeRendered string // as pull should return it
+	timeUtc      string // as the server should store it in poops.time_utc
 	onRun        bool
 
 	// setDayV2
 	wakeUp         *string
 	wakeUpRendered *string
+	wakeUpUtc      *string
 	hasDinner      bool
 	dinnerSize     *string
 
@@ -104,16 +112,18 @@ func (op pmOp) String() string {
 
 type pmPoop struct {
 	time  string
+	utc   string
 	onRun bool
 }
 
 type pmDay struct {
-	id      string
-	date    string
-	wakeUp  *string
-	dinner  *string
-	comment *string
-	poops   map[string]pmPoop
+	id        string
+	date      string
+	wakeUp    *string
+	wakeUpUtc *string
+	dinner    *string
+	comment   *string
+	poops     map[string]pmPoop
 }
 
 // pmModel is the expected server state: one day per date.
@@ -142,11 +152,11 @@ func (m *pmModel) getOrCreate(dayId, date string) *pmDay {
 func (m *pmModel) apply(op pmOp) {
 	switch op.name {
 	case "addPoop":
-		m.getOrCreate(op.dayId, op.date).poops[op.poopId] = pmPoop{time: op.timeRendered}
+		m.getOrCreate(op.dayId, op.date).poops[op.poopId] = pmPoop{time: op.timeRendered, utc: op.timeUtc}
 	case "setPoop":
 		d := m.getOrCreate(op.dayId, op.date)
 		if _, ok := d.poops[op.poopId]; ok {
-			d.poops[op.poopId] = pmPoop{time: op.timeRendered, onRun: op.onRun}
+			d.poops[op.poopId] = pmPoop{time: op.timeRendered, utc: op.timeUtc, onRun: op.onRun}
 		}
 	case "removePoop":
 		if m.removeViaAnyDayId {
@@ -163,6 +173,7 @@ func (m *pmModel) apply(op pmOp) {
 	case "setDayV2":
 		d := m.getOrCreate(op.dayId, op.date)
 		d.wakeUp = op.wakeUpRendered
+		d.wakeUpUtc = op.wakeUpUtc
 		d.dinner = op.dinnerSize
 	case "setComment":
 		m.getOrCreate(op.dayId, op.date).comment = op.comment
@@ -254,24 +265,18 @@ type pushMachine struct {
 	clients []*pmClient
 	cookie  int64 // last cookie seen from the server
 	fresh   int
-	// Whether to generate wall-clock times that fall in the repeated hour of
-	// a DST fall-back (e.g. the second 01:30, 01:30-05:00, on 2024-11-03 in
-	// New York).
-	ambiguousTimes bool
 }
 
-// pmOptions turns on the input/model variants that currently fail (see the
-// skipped tests at the bottom of this file).
+// pmOptions turns on the model variants that currently fail (see the skipped
+// test at the bottom of this file).
 type pmOptions struct {
-	ambiguousTimes    bool
 	removeViaAnyDayId bool
 }
 
 func newPushMachine(db *sqlx.DB, opts pmOptions) *pushMachine {
 	m := &pushMachine{
-		ctx:            context.Background(),
-		db:             db,
-		ambiguousTimes: opts.ambiguousTimes,
+		ctx: context.Background(),
+		db:  db,
 		model: pmModel{
 			days:              map[string]*pmDay{},
 			dayIdDate:         map[string]string{},
@@ -298,11 +303,12 @@ func (m *pushMachine) drawClient(tc hegel.TestCase) *pmClient {
 }
 
 // drawTime returns a wall-clock time on date in the client's format
-// (`2024-09-05T09:49:41.952+08:00[Asia/Taipei]`) and how pull should render
-// it. The instant is drawn as an offset from local midnight (often in the
-// small hours, where DST transitions happen) so that both occurrences of an
-// ambiguous DST hour are reachable.
-func (m *pushMachine) drawTime(tc hegel.TestCase, date string) (clientStr, rendered string) {
+// (`2024-09-05T09:49:41.952+08:00[Asia/Taipei]`), how pull should render
+// it (the same instant, in its zone, to the second), and the moment in UTC
+// as the server should store it. The instant is drawn as an offset from local
+// midnight (often in the small hours, where DST transitions happen) so that
+// both occurrences of a repeated DST hour are reachable.
+func (m *pushMachine) drawTime(tc hegel.TestCase, date string) (clientStr, rendered, utc string) {
 	zone := hegel.Draw(tc, hegel.SampledFrom(pmZones))
 	loc, err := time.LoadLocation(zone)
 	if err != nil {
@@ -318,15 +324,10 @@ func (m *pushMachine) drawTime(tc hegel.TestCase, date string) (clientStr, rende
 	t := day.Add(time.Duration(mins)*time.Minute +
 		time.Duration(secs)*time.Second +
 		time.Duration(millis)*time.Millisecond).In(loc)
-	if !m.ambiguousTimes {
-		// Go (and so the server) resolves an ambiguous wall clock to one of
-		// its two instants; skip the times where that is the other one.
-		wall := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc)
-		tc.Assume(wall.Equal(t))
-	}
 	clientStr = fmt.Sprintf("%s[%s]", t.Format("2006-01-02T15:04:05.000-07:00"), zone)
 	rendered = fmt.Sprintf("%s[%s]", t.Truncate(time.Second).Format(time.RFC3339), loc.String())
-	return clientStr, rendered
+	utc = t.Truncate(time.Second).UTC().Format(dbTimeLayout)
+	return clientStr, rendered, utc
 }
 
 // dayIdFor is the ID the client's mutators would use for date: the one it
@@ -362,21 +363,21 @@ func (m *pushMachine) drawViewPoop(tc hegel.TestCase, c *pmClient) (poopId, date
 func (m *pushMachine) RuleAddPoop(tc hegel.TestCase) {
 	c := m.drawClient(tc)
 	date := hegel.Draw(tc, hegel.SampledFrom(pmDates))
-	t, rendered := m.drawTime(tc, date)
+	t, rendered, utc := m.drawTime(tc, date)
 	m.enqueue(tc, c, pmOp{
 		name: "addPoop", dayId: m.dayIdFor(c, date), date: date,
-		poopId: m.freshId("poop"), time: t, timeRendered: rendered,
+		poopId: m.freshId("poop"), time: t, timeRendered: rendered, timeUtc: utc,
 	})
 }
 
 func (m *pushMachine) RuleSetPoop(tc hegel.TestCase) {
 	c := m.drawClient(tc)
 	poopId, date := m.drawViewPoop(tc, c)
-	t, rendered := m.drawTime(tc, date)
+	t, rendered, utc := m.drawTime(tc, date)
 	onRun := hegel.Draw(tc, hegel.Booleans())
 	m.enqueue(tc, c, pmOp{
 		name: "setPoop", dayId: c.viewDayIds[date], date: date, poopId: poopId,
-		time: t, timeRendered: rendered, onRun: onRun,
+		time: t, timeRendered: rendered, timeUtc: utc, onRun: onRun,
 	})
 }
 
@@ -389,12 +390,10 @@ func (m *pushMachine) RuleRemovePoop(tc hegel.TestCase) {
 func (m *pushMachine) RuleSetDayV2(tc hegel.TestCase) {
 	c := m.drawClient(tc)
 	date := hegel.Draw(tc, hegel.SampledFrom(pmDates))
-	// Draw the time first: drawTime can reject the step, and dayIdFor uses
-	// up a fresh ID.
 	op := pmOp{name: "setDayV2", date: date}
 	if hegel.Draw(tc, hegel.Booleans()) {
-		t, rendered := m.drawTime(tc, date)
-		op.wakeUp, op.wakeUpRendered = &t, &rendered
+		t, rendered, utc := m.drawTime(tc, date)
+		op.wakeUp, op.wakeUpRendered, op.wakeUpUtc = &t, &rendered, &utc
 	}
 	op.dayId = m.dayIdFor(c, date)
 	op.hasDinner = hegel.Draw(tc, hegel.Booleans())
@@ -445,6 +444,43 @@ func (m *pushMachine) RulePush(tc hegel.TestCase) {
 	days := map[string]dayResp{}
 	applyPatch(tc, days, resp.Patch)
 	m.checkState(tc, "full pull after push", days, resp.LastMutationIdChanges)
+	m.checkStoredUtc(tc)
+}
+
+// checkStoredUtc checks the *_utc columns directly. The pull checks only see
+// them through the offsets pull returns, and pull falls back to the wall
+// clock when a UTC value is missing or doesn't match.
+func (m *pushMachine) checkStoredUtc(tc hegel.TestCase) {
+	wantPoops := map[string]string{}
+	wantWakeUps := map[string]*string{}
+	for _, d := range m.model.days {
+		wantWakeUps[d.date] = d.wakeUpUtc
+		for id, p := range d.poops {
+			wantPoops[id] = p.utc
+		}
+	}
+
+	var poops []struct {
+		ExternalID string `db:"external_id"`
+		TimeUtc    string `db:"time_utc"`
+	}
+	require.NoError(tc, m.db.Select(&poops, `SELECT external_id, COALESCE(time_utc, 'NULL') AS time_utc FROM poops WHERE deleted_at IS NULL`))
+	gotPoops := map[string]string{}
+	for _, p := range poops {
+		gotPoops[p.ExternalID] = p.TimeUtc
+	}
+	require.Equal(tc, wantPoops, gotPoops, "poops.time_utc")
+
+	var days []struct {
+		Date          string  `db:"date"`
+		WakeUpTimeUtc *string `db:"wake_up_time_utc"`
+	}
+	require.NoError(tc, m.db.Select(&days, `SELECT date, wake_up_time_utc FROM days WHERE deleted_at IS NULL`))
+	gotWakeUps := map[string]*string{}
+	for _, d := range days {
+		gotWakeUps[d.Date] = d.WakeUpTimeUtc
+	}
+	require.Equal(tc, wantWakeUps, gotWakeUps, "days.wake_up_time_utc")
 }
 
 // RulePull is one client's regular pull: incremental from its last cookie,
@@ -568,21 +604,6 @@ func TestPushPullModel(t *testing.T) {
 func TestPushPullModelRemovePoopWithOtherDayId(t *testing.T) {
 	skipKnownBug(t, "removePoop with another client's day ID for the same date is ignored")
 	runPushPullModel(t, pmOptions{removeViaAnyDayId: true})
-}
-
-// Known server bug: poop and wake-up times are stored as a wall clock plus a
-// zone name and re-read with time.ParseInLocation, which picks one of the two
-// instants for a wall clock in the repeated hour of a DST fall-back. A time
-// the client sends in the second 01:xx comes back an hour earlier. Minimal
-// sequence found by Hegel:
-//
-//	client-0 queues #1: addPoop {"id":"day-1","date":"2024-11-03","poopId":"poop-2",
-//	                             "time":"2024-11-03T01:07:09.154-05:00[America/New_York]"}
-//	client-0 pushes #1
-//	full pull: poop-2 time is 2024-11-03T01:07:09-04:00[America/New_York]
-func TestPushPullModelAmbiguousDSTTimes(t *testing.T) {
-	skipKnownBug(t, "times in the repeated DST hour come back an hour off")
-	runPushPullModel(t, pmOptions{ambiguousTimes: true})
 }
 
 // skipKnownBug skips a test that fails because of a known server bug, unless
