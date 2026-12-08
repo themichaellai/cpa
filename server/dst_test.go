@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"testing"
 
 	"github.com/jmoiron/sqlx"
@@ -164,60 +165,75 @@ func TestPullReturnsWakeUpInRepeatedHour(t *testing.T) {
 	}
 }
 
-// Rows with a NULL UTC column (written before it existed, not yet
-// backfilled) read the wall clock in its zone, as pull always did: the first
-// occurrence of a repeated hour.
-func TestPullFallsBackWhenUtcIsNull(t *testing.T) {
+// Pull reads only the UTC column. A wake-up time without a UTC value can't be
+// written any more (push writes both, and older rows were backfilled), so
+// pull reports it instead of guessing from the wall clock.
+func TestPullErrorsWhenWakeUpUtcIsNull(t *testing.T) {
 	db := setUpDb(t)
-	insertOldStyleRows(t, db)
+	clientGroupId := "3387a3ad-8cc4-46d2-b191-b9caca7ae2d4"
+	pushOne(t, db, "test", clientGroupId, "client0", 1, "setDayV2", map[string]interface{}{
+		"id":     "80491861-aeb7-4c7f-bdce-81fb7bbf5737",
+		"date":   "2024-11-03",
+		"wakeUp": map[string]interface{}{"time": "2024-11-03T07:15:00.000-05:00[America/New_York]"},
+		"dinner": nil,
+	})
+	_, err := db.Exec(`UPDATE days SET wake_up_time_utc = NULL`)
+	require.NoError(t, err)
 
-	day := oldRowsDay(t, db)
+	var cookie int64 = 0
+	_, err = pull(context.Background(), db, "test", pullRequest{
+		PullVersion:   1,
+		ClientGroupId: clientGroupId,
+		Cookie:        &cookie,
+	})
+	require.ErrorContains(t, err, "no wake_up_time_utc")
+}
+
+// The wall-clock columns are still written, but pull doesn't read them.
+func TestPullIgnoresWallClockColumns(t *testing.T) {
+	db := setUpDb(t)
+	clientGroupId := "3387a3ad-8cc4-46d2-b191-b9caca7ae2d4"
+	dayId := "80491861-aeb7-4c7f-bdce-81fb7bbf5737"
+	pushOne(t, db, "test", clientGroupId, "client0", 1, "addPoop", map[string]interface{}{
+		"id":     dayId,
+		"date":   "2024-11-03",
+		"poopId": "poop-0",
+		"time":   "2024-11-03T01:30:00.000-05:00[America/New_York]",
+	})
+	pushOne(t, db, "test", clientGroupId, "client0", 2, "setDayV2", map[string]interface{}{
+		"id":     dayId,
+		"date":   "2024-11-03",
+		"wakeUp": map[string]interface{}{"time": "2024-11-03T07:15:00.000-05:00[America/New_York]"},
+		"dinner": nil,
+	})
+	_, err := db.Exec(`
+		UPDATE poops SET time = '2000-01-01 00:00:00';
+		UPDATE days SET wake_up_time = '2000-01-01 00:00:00';
+	`)
+	require.NoError(t, err)
+
+	day := pullOnlyDay(t, db, clientGroupId)
 	assert.Equal(t, []poopResp{
-		{Id: "poop-ambiguous", Time: "2024-11-03T01:30:00-04:00[America/New_York]"},
-		{Id: "poop-taipei", Time: "2024-11-03T09:49:41+08:00[Asia/Taipei]"},
+		{Id: "poop-0", Time: "2024-11-03T01:30:00-05:00[America/New_York]"},
 	}, day.Poops)
 	assert.Equal(t, &wakeUpResp{Time: "2024-11-03T07:15:00-05:00[America/New_York]"}, day.WakeUpTime)
 }
 
-// A UTC value that doesn't match the wall clock (e.g. a build without the
-// dual write edited the time) is ignored, and the wall clock wins.
-func TestPullFallsBackWhenUtcIsStale(t *testing.T) {
+// poops.time_utc is NOT NULL, so a poop without one can't be stored at all.
+func TestPoopTimeUtcIsRequired(t *testing.T) {
 	db := setUpDb(t)
-	insertOldStyleRows(t, db)
+	insertDay(t, db)
 	_, err := db.Exec(`
-		UPDATE poops SET time_utc = '2024-11-03 06:30:00' WHERE external_id = 'poop-ambiguous';
-		UPDATE poops SET time_utc = '2024-11-02 01:49:41' WHERE external_id = 'poop-taipei';
-		UPDATE days SET wake_up_time_utc = '2024-11-03 11:00:00';
-	`)
-	require.NoError(t, err)
-	// poop-ambiguous: 06:30 UTC is 01:30 in New York, so it matches and is
-	// used (the second 01:30). Then a stale edit moves the wall clock alone.
-	day := oldRowsDay(t, db)
-	assert.Equal(t, "2024-11-03T01:30:00-05:00[America/New_York]", day.Poops[0].Time)
-
-	_, err = db.Exec(`UPDATE poops SET time = '2024-11-03 01:45:00' WHERE external_id = 'poop-ambiguous'`)
-	require.NoError(t, err)
-
-	day = oldRowsDay(t, db)
-	assert.Equal(t, []poopResp{
-		{Id: "poop-ambiguous", Time: "2024-11-03T01:45:00-04:00[America/New_York]"},
-		{Id: "poop-taipei", Time: "2024-11-03T09:49:41+08:00[Asia/Taipei]"},
-	}, day.Poops)
-	assert.Equal(t, &wakeUpResp{Time: "2024-11-03T07:15:00-05:00[America/New_York]"}, day.WakeUpTime)
+		INSERT INTO poops (external_id, day_id, time, time_tz)
+		SELECT 'poop-no-utc', id, '2024-11-03 01:30:00', 'America/New_York' FROM days`)
+	require.ErrorContains(t, err, "NOT NULL constraint failed: poops.time_utc")
 }
 
-// A stale UTC value can't come from a time in another zone either: the zone
-// column is part of the check.
-func TestPullFallsBackWhenZoneChangedWithoutUtc(t *testing.T) {
-	db := setUpDb(t)
-	insertOldStyleRows(t, db)
-	// Correct for New York, then a rollback build moves it to Taipei, keeping
-	// the wall clock.
-	_, err := db.Exec(`
-		UPDATE poops SET time_utc = '2024-11-03 06:30:00', time_tz = 'Asia/Taipei'
-		WHERE external_id = 'poop-ambiguous';
-	`)
-	require.NoError(t, err)
-	day := oldRowsDay(t, db)
-	assert.Equal(t, "2024-11-03T01:30:00+08:00[Asia/Taipei]", day.Poops[0].Time)
+// insertDay creates the user, space and an empty day.
+func insertDay(t *testing.T, db *sqlx.DB) {
+	pushOne(t, db, "test", "3387a3ad-8cc4-46d2-b191-b9caca7ae2d4", "client0", 1, "setComment", map[string]interface{}{
+		"id":      "80491861-aeb7-4c7f-bdce-81fb7bbf5737",
+		"date":    "2024-11-03",
+		"comment": nil,
+	})
 }

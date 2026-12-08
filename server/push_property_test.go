@@ -423,9 +423,8 @@ func (m *pushMachine) RulePush(tc hegel.TestCase) {
 	m.checkStoredUtc(tc)
 }
 
-// checkStoredUtc checks the *_utc columns directly. The pull checks only see
-// them through the offsets pull returns, and pull falls back to the wall
-// clock when a UTC value is missing or doesn't match.
+// checkStoredUtc checks the *_utc columns directly, not only through the
+// times pull returns.
 func (m *pushMachine) checkStoredUtc(tc hegel.TestCase) {
 	wantPoops := map[string]string{}
 	wantWakeUps := map[string]*string{}
@@ -440,7 +439,7 @@ func (m *pushMachine) checkStoredUtc(tc hegel.TestCase) {
 		ExternalID string `db:"external_id"`
 		TimeUtc    string `db:"time_utc"`
 	}
-	require.NoError(tc, m.db.Select(&poops, `SELECT external_id, COALESCE(time_utc, 'NULL') AS time_utc FROM poops WHERE deleted_at IS NULL`))
+	require.NoError(tc, m.db.Select(&poops, `SELECT external_id, time_utc FROM poops WHERE deleted_at IS NULL`))
 	gotPoops := map[string]string{}
 	for _, p := range poops {
 		gotPoops[p.ExternalID] = p.TimeUtc
