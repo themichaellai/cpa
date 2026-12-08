@@ -39,10 +39,10 @@ type patchOperationPut struct {
 	Value interface{} `json:"value"`
 }
 
-//	type patchOperationDel struct {
-//		Op  string `json:"op"`
-//		Key string `json:"key"`
-//	}
+type patchOperationDel struct {
+	Op  string `json:"op"`
+	Key string `json:"key"`
+}
 
 type pullResponse struct {
 	Cookie                int64            `json:"cookie"`
@@ -75,6 +75,31 @@ func getDays(
 		return nil, fmt.Errorf("could not get days: %w", err)
 	}
 	return days, nil
+}
+
+// getDeletedDayIds returns the external IDs of the space's days that were
+// soft-deleted after previousVersion. Pull sends a del for each, so a client
+// that still has one from an earlier pull drops it.
+func getDeletedDayIds(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	spaceId int64,
+	previousVersion int64,
+) ([]string, error) {
+	stmt := sqlite.SELECT(table.Days.ExternalID).FROM(table.Days).
+		WHERE(table.Days.DeletedAt.IS_NOT_NULL().
+			AND(table.Days.SpaceID.EQ(sqlite.Int64(spaceId))).
+			AND(table.Days.LastModifiedVersion.GT(sqlite.Int64(previousVersion))),
+		)
+	var days []model.Days
+	if err := stmt.QueryContext(ctx, tx, &days); err != nil {
+		return nil, fmt.Errorf("could not get deleted days: %w", err)
+	}
+	ids := make([]string, 0, len(days))
+	for _, d := range days {
+		ids = append(ids, d.ExternalID)
+	}
+	return ids, nil
 }
 
 type poopRunResp struct {
@@ -254,6 +279,20 @@ func pull(
 			lastMutationIdChanges[client.ExternalID] = client.LastMutationID
 		}
 		patches := []interface{}{}
+		// A pull without a cookie starts from an empty view, so it has
+		// nothing to delete.
+		if previousVersion > 0 {
+			deletedDayIds, err := getDeletedDayIds(ctx, tx, space.Id, previousVersion)
+			if err != nil {
+				return pullResponse{}, false, err
+			}
+			for _, id := range deletedDayIds {
+				patches = append(patches, patchOperationDel{
+					Op:  "del",
+					Key: fmt.Sprintf("day/%s", id),
+				})
+			}
+		}
 		for _, d := range days {
 			putResp, err := dayDbToResp(d)
 			if err != nil {
