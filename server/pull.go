@@ -117,26 +117,20 @@ type dayResp struct {
 	Comment    *string     `json:"comment"`
 }
 
-// readDbTime returns the moment a stored time stands for, in its zone loc.
-//
-// It prefers the UTC column, the only one that tells apart the two
-// occurrences of a repeated DST hour. If that's missing or no longer matches
-// the wall clock (e.g. an older build edited the time after a rollback), it
-// falls back to reading the wall clock in loc, which picks the first one.
-func readDbTime(wallClock string, utc *string, loc *time.Location) (time.Time, error) {
-	// The wall clock's own fields, without resolving them in loc.
-	fields, err := time.Parse(dbTimeLayout, wallClock)
+// dbTimeLayout is the text format of the time columns, as SQLite's
+// datetime() writes them.
+const dbTimeLayout = "2006-01-02 15:04:05"
+
+// readDbTime reads a *_utc column and returns that moment in loc, the zone
+// the time was recorded in. The UTC column is the source of truth: unlike the
+// wall-clock column next to it, it tells apart the two occurrences of a
+// repeated DST hour.
+func readDbTime(utc string, loc *time.Location) (time.Time, error) {
+	t, err := time.Parse(dbTimeLayout, utc)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("unexpected db time format %q: %w", wallClock, err)
+		return time.Time{}, fmt.Errorf("unexpected db time format %q: %w", utc, err)
 	}
-	if utc != nil {
-		if u, err := time.Parse(dbTimeLayout, *utc); err == nil {
-			if local := u.In(loc); local.Format(dbTimeLayout) == fields.Format(dbTimeLayout) {
-				return local, nil
-			}
-		}
-	}
-	return time.ParseInLocation(dbTimeLayout, wallClock, loc)
+	return t.In(loc), nil
 }
 
 func dayDbToResp(day dayDb) (dayResp, error) {
@@ -146,7 +140,10 @@ func dayDbToResp(day dayDb) (dayResp, error) {
 		if err != nil {
 			return dayResp{}, fmt.Errorf("could not load location from db: %w", err)
 		}
-		t, err := readDbTime(*day.WakeUpTime, day.WakeUpTimeUtc, loc)
+		if day.WakeUpTimeUtc == nil {
+			return dayResp{}, fmt.Errorf("day %s has a wake-up time but no wake_up_time_utc", day.ExternalID)
+		}
+		t, err := readDbTime(*day.WakeUpTimeUtc, loc)
 		if err != nil {
 			return dayResp{}, err
 		}
@@ -160,7 +157,7 @@ func dayDbToResp(day dayDb) (dayResp, error) {
 		if err != nil {
 			return dayResp{}, fmt.Errorf("could not load location from db: %w", err)
 		}
-		poopTime, err := readDbTime(poop.Time, poop.TimeUtc, poopTimeTz)
+		poopTime, err := readDbTime(poop.TimeUtc, poopTimeTz)
 		if err != nil {
 			return dayResp{}, err
 		}

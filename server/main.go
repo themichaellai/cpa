@@ -268,19 +268,6 @@ func run() error {
 }
 
 func main() {
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "backfill-utc":
-			if err := runBackfillUtc(); err != nil {
-				fmt.Fprintln(os.Stderr, "backfill-utc:", err)
-				os.Exit(1)
-			}
-			return
-		default:
-			fmt.Fprintf(os.Stderr, "unknown command %q (known: backfill-utc)\n", os.Args[1])
-			os.Exit(2)
-		}
-	}
 	if err := run(); err != nil {
 		panic(err)
 	}
