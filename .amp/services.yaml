@@ -1,0 +1,21 @@
+services:
+  # Go API (server/main.go listens on a fixed :8080). Reads DB_PATH from
+  # .env.local, which .agents/setup creates and migrates.
+  server:
+    command: godotenv -f .env.local go run ./server
+    port: 8080
+    health: /ping
+    env:
+      CORS_ORIGIN: ${services.web.publicURL}
+
+  # Next.js dev server. The browser reaches the API through the /replicache
+  # rewrite in next.config.mjs, because portals cannot carry cross-origin
+  # requests between two portal hosts.
+  web:
+    command: bunx next dev --port "$PORT"
+    cwd: packages/web
+    env:
+      NEXT_PUBLIC_REPLICACHE_ENDPOINT: /replicache
+      REPLICACHE_PROXY_TARGET: http://localhost:8080
+    portal:
+      title: CPA app

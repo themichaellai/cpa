@@ -33,3 +33,6 @@ next-env.d.ts
 
 # Hegel property-test example database
 .hegel/
+
+# Amp orb portal state
+.amp/portals/
