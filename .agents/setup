@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Prepares an Amp orb: Go toolchain, Bun packages, Go modules, and the CLI
+# tools the Makefile uses (goose, jet, godotenv, golangci-lint).
+# Runs on fresh orbs and again on top of stale snapshots, so every step skips
+# work that is already done.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+GO_VERSION=1.26.1
+GOOSE_VERSION=v3.22.0
+# Newer jet changes the generated code in gen/ (v2.13 adds DefaultColumns,
+# v2.15 maps SQLite INTEGER to int64), so pin the version that reproduces it.
+JET_VERSION=v2.12.0
+GODOTENV_VERSION=v1.5.1
+GOLANGCI_LINT_VERSION=2.15.0
+
+BIN="$HOME/.local/bin"
+mkdir -p "$BIN"
+export PATH="$BIN:$HOME/.bun/bin:$PATH"
+
+case "$(uname -m)" in
+  x86_64) ARCH=amd64; GOOSE_ARCH=x86_64 ;;
+  aarch64 | arm64) ARCH=arm64; GOOSE_ARCH=arm64 ;;
+  *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+
+step() {
+  local name=$1 start=$SECONDS
+  shift
+  echo "==> $name"
+  "$@"
+  echo "<== $name ($((SECONDS - start))s)"
+}
+
+install_go() {
+  if [ "$(go env GOVERSION 2>/dev/null || true)" = "go$GO_VERSION" ]; then
+    echo "go $GO_VERSION already installed"
+    return
+  fi
+  local root="$HOME/.local/share/go$GO_VERSION"
+  rm -rf "$root.tmp" && mkdir -p "$root.tmp"
+  curl -fsSL --compressed "https://go.dev/dl/go$GO_VERSION.linux-$ARCH.tar.gz" |
+    tar -xz -C "$root.tmp" --strip-components=1
+  rm -rf "$root" && mv "$root.tmp" "$root"
+  ln -sf "$root/bin/go" "$BIN/go"
+  ln -sf "$root/bin/gofmt" "$BIN/gofmt"
+}
+
+install_bun() {
+  if command -v bun >/dev/null; then
+    echo "bun $(bun --version) already installed"
+    return
+  fi
+  curl -fsSL --compressed https://bun.sh/install | bash
+}
+
+install_goose() {
+  if goose --version 2>/dev/null | grep -q "$GOOSE_VERSION"; then
+    echo "goose $GOOSE_VERSION already installed"
+    return
+  fi
+  curl -fsSL --compressed -o "$BIN/goose.tmp" \
+    "https://github.com/pressly/goose/releases/download/$GOOSE_VERSION/goose_linux_$GOOSE_ARCH"
+  chmod +x "$BIN/goose.tmp" && mv "$BIN/goose.tmp" "$BIN/goose"
+}
+
+install_golangci_lint() {
+  if golangci-lint version 2>/dev/null | grep -q "version $GOLANGCI_LINT_VERSION "; then
+    echo "golangci-lint $GOLANGCI_LINT_VERSION already installed"
+    return
+  fi
+  local name="golangci-lint-$GOLANGCI_LINT_VERSION-linux-$ARCH"
+  curl -fsSL --compressed \
+    "https://github.com/golangci/golangci-lint/releases/download/v$GOLANGCI_LINT_VERSION/$name.tar.gz" |
+    tar -xz -C "$BIN" --strip-components=1 "$name/golangci-lint"
+}
+
+# jet and godotenv publish no Linux binaries, so build them. `go version -m`
+# reads the module version embedded in an installed binary.
+go_install_pinned() {
+  local bin=$1 pkg=$2 version=$3
+  if [ -x "$BIN/$bin" ] && go version -m "$BIN/$bin" | grep -q "[[:space:]]$version\b"; then
+    echo "$bin $version already installed"
+    return
+  fi
+  GOBIN="$BIN" go install "$pkg@$version"
+}
+
+install_go_tools() {
+  go_install_pinned jet github.com/go-jet/jet/v2/cmd/jet "$JET_VERSION"
+  go_install_pinned godotenv github.com/joho/godotenv/cmd/godotenv "$GODOTENV_VERSION"
+}
+
+# Local development database, used by `make dev-server` and `make migrate-up`.
+setup_dev_db() {
+  if [ ! -f .env.local ]; then
+    cat >.env.local <<EOF
+DB_PATH=$PWD/dev.db
+CORS_ORIGIN=http://localhost:3000
+EOF
+  fi
+  make migrate-up
+}
+
+step "install go $GO_VERSION" install_go
+step "install bun" install_bun
+step "install goose" install_goose
+step "install golangci-lint" install_golangci_lint
+
+step "bun install" bun install --frozen-lockfile &
+bun_pid=$!
+step "go mod download" go mod download &
+gomod_pid=$!
+step "install jet and godotenv" install_go_tools &
+tools_pid=$!
+wait "$bun_pid"
+wait "$gomod_pid"
+wait "$tools_pid"
+
+step "migrate dev database" setup_dev_db
+
+echo "orb setup complete"
